@@ -187,7 +187,7 @@ def review_queue(db):
 
 
 def decide(db, source, identity, sku, decision):
-    offer = db.execute("""SELECT status, sku FROM history
+    offer = db.execute("""SELECT status, sku, document FROM history
         WHERE source=? AND external_id=? ORDER BY observed_at DESC, event_id DESC LIMIT 1
         """, (source, identity)).fetchone()
     if not offer or offer["status"] != "needs_review":
@@ -195,5 +195,7 @@ def decide(db, source, identity, sku, decision):
     if decision not in {"accepted", "rejected"} or (decision == "accepted" and sku != offer["sku"]):
         raise ValueError("Invalid review decision or candidate SKU")
     db.execute("""INSERT INTO review VALUES(?, ?, ?, ?, ?)
-        ON CONFLICT(source, external_id) DO NOTHING""",
+        ON CONFLICT(source, external_id) DO UPDATE SET
+        sku=excluded.sku, decision=excluded.decision, reviewed_at=excluded.reviewed_at""",
         (source, identity, sku if decision == "accepted" else None, decision, now()))
+    return json.loads(offer["document"])

@@ -7,8 +7,8 @@ import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
-from .collect import collect
-from .domain import BY_SKU, CATALOG, amount
+from .collect import collect, enqueue, flush_outbox, kafka_publisher
+from .domain import BY_SKU, CATALOG, amount, digest
 from .network import discovery_items, external_config
 from .sources import FIXTURES, TELEGRAM, WEB
 from .store import (
@@ -96,11 +96,6 @@ def dispatch(method, path, query="", body=None):
             }
         if method == "GET" and path == "/api/review":
             return 200, "", review_queue(db)
-        if method == "POST" and path == "/api/review":
-            fields = body or {}
-            decide(db, fields.get("source"), fields.get("external_id"),
-                   fields.get("sku"), fields.get("decision"))
-            return 200, "", {"status": "ok"}
         if method == "GET" and path == "/api/coverage.csv":
             records = coverage(db)
             buffer = io.StringIO()
@@ -108,4 +103,21 @@ def dispatch(method, path, query="", body=None):
             writer.writeheader()
             writer.writerows(records)
             return 200, "text/csv; charset=utf-8", buffer.getvalue().encode("utf-8-sig")
-    return 404, "", {"error": "Маршрут не найден"}
+        if method == "POST" and path == "/api/review":
+            fields = body or {}
+            offer_doc = decide(db, fields.get("source"), fields.get("external_id"),
+                               fields.get("sku"), fields.get("decision"))
+            producer = kafka_publisher() if fields.get("decision") == "accepted" else None
+            if producer is not None:
+                accepted = offer_doc | {
+                    "status": "accepted",
+                    "match_method": "operator",
+                    "event_id": digest(offer_doc["source"], offer_doc["external_id"], offer_doc["run_id"], "accepted"),
+                }
+                enqueue(db, producer, "prices.enriched", accepted["event_id"], accepted)
+            review_flusher = producer
+        else:
+            return 404, "", {"error": "Маршрут не найден"}
+    if review_flusher is not None:
+        flush_outbox(review_flusher)
+    return 200, "", {"status": "ok"}

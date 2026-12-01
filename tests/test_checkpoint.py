@@ -130,9 +130,55 @@ class DomainTest(unittest.TestCase):
 
     def test_prices_are_minor_units(self):
         self.assertEqual(amount("12 999,75 ₽"), 1299975)
+        self.assertEqual(amount("12 990 руб."), 1299000)
+        self.assertEqual(amount("1,299.00"), 129900)
+        self.assertEqual(amount("$1,299.50"), 129950)
         for price in (None, True, 0, "0.001", "NaN", "Infinity"):
             with self.subTest(price=price), self.assertRaises(ValueError):
                 amount(price)
+
+    def test_matching_handles_pro_max_exclusion_bloody_alias_reverse_memory_and_aliases(self):
+        pro_max = {"name": "Apple iPhone 18 Pro Max 1Tb бургунди", "brand": "Apple",
+                   "category": "phones", "attributes": {}}
+        self.assertEqual(match_offer(pro_max)[:2], (None, "unmatched"))
+
+        bloody = {"name": "Клавиатура Bloody S98 Naraka", "brand": "Bloody",
+                  "category": "keyboards", "attributes": {}}
+        self.assertEqual(match_offer(bloody)[:2], (14, "auto"))
+
+        reverse_mem = {"name": "Samsung Galaxy S26 Ultra 256GB 12GB чёрный", "brand": "Samsung",
+                       "category": "phones", "attributes": {}}
+        self.assertEqual(match_offer(reverse_mem)[:2], (5, "auto"))
+
+        alias_laptop = {"name": "Huawei MateBook D 16 2024 Core i7-13700H 16 ГБ 1 ТБ", "brand": "Huawei",
+                        "category": "laptops", "attributes": {}}
+        self.assertEqual(match_offer(alias_laptop)[:3], (2, "needs_review", "alias_and_attributes"))
+
+        wrong_ram = {"name": "ASUS Vivobook Go 15 E1504TA-BQ403 16 ГБ 512 ГБ", "brand": "ASUS",
+                     "category": "laptops", "attributes": {}}
+        self.assertEqual(match_offer(wrong_ram)[:3], (1, "needs_review", "missing_or_conflicting_attributes"))
+
+    def test_operator_review_can_be_revised_and_updates_product_view(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)), \
+                patch.object(jobs, "FIXTURE_DIR", Path(folder)), patch.dict(os.environ, {"KAFKA_BOOTSTRAP": ""}):
+            (Path(folder) / "klava_shop.html").write_text(
+                '<script>const PRODUCTS=[{id:"k-rev",brand:"A4TECH",name:"A4TECH Bloody MS98",price:7290}];</script>',
+                encoding="utf-8",
+            )
+            jobs.collect(["klava_shop"], run_id="rev-test")
+            queue = dispatch("GET", "/api/review")[2]
+            self.assertEqual(len(queue), 1)
+            self.assertEqual(queue[0]["sku"], 13)
+            self.assertEqual(dispatch("POST", "/api/review", body={
+                "source": "klava_shop", "external_id": "k-rev", "sku": 13, "decision": "rejected",
+            })[0], 200)
+            self.assertEqual(dispatch("GET", "/api/product/13")[2]["current"], [])
+            self.assertEqual(dispatch("POST", "/api/review", body={
+                "source": "klava_shop", "external_id": "k-rev", "sku": 13, "decision": "accepted",
+            })[0], 200)
+            product = dispatch("GET", "/api/product/13")[2]
+            self.assertEqual(len(product["current"]), 1)
+            self.assertEqual(product["current"][0]["status"], "accepted")
 
     def test_jsonld_and_unknown_stock(self):
         parser = StructuredHTML()

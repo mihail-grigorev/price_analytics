@@ -59,7 +59,7 @@ CREATE MATERIALIZED VIEW IF NOT EXISTS barni.update_current TO barni.current_sta
 SELECT assumeNotNull(sku) AS sku, CAST(source, 'String') AS source, external_id,
        argMaxState(document, (observed_at, event_id)) AS latest
 FROM barni.price_history
-WHERE status = 'auto' AND sku IS NOT NULL
+WHERE status IN ('auto', 'accepted') AND sku IS NOT NULL
 GROUP BY sku, source, external_id;
 
 CREATE VIEW IF NOT EXISTS barni.bi_current AS
@@ -71,6 +71,8 @@ SELECT sku, source, external_id, JSONExtractString(record, 'name') AS name,
        JSONExtract(record, 'discount_pct', 'Nullable(Float64)') AS discount_pct,
        JSONExtract(record, 'in_stock', 'Nullable(Bool)') AS in_stock,
        JSONExtractString(record, 'promo') AS promo,
+       JSONExtractString(record, 'description') AS description,
+       JSONExtractRaw(record, 'attributes') AS attributes_json,
        parseDateTime64BestEffort(JSONExtractString(record, 'observed_at'), 3, 'UTC') AS observed_at
 FROM (
     SELECT sku, source, external_id, argMaxMerge(latest) AS record
@@ -80,9 +82,12 @@ FROM (
 CREATE VIEW IF NOT EXISTS barni.bi_history AS
 SELECT assumeNotNull(sku) AS sku, source, external_id, concat(source, ' / ', external_id) AS offer,
        name, segment, currency, price_minor / 100 AS price, old_price_minor / 100 AS old_price,
-       rub_minor / 100 AS price_rub, discount_pct, in_stock, promo, observed_at
+       rub_minor / 100 AS price_rub, discount_pct, in_stock, promo,
+       JSONExtractString(document, 'description') AS description,
+       JSONExtractRaw(document, 'attributes') AS attributes_json,
+       observed_at
 FROM barni.price_history FINAL
-WHERE status = 'auto' AND sku IS NOT NULL;
+WHERE status IN ('auto', 'accepted') AND sku IS NOT NULL;
 
 CREATE TABLE IF NOT EXISTS barni.dlq_errors_log (
     error_id String, code LowCardinality(String), source LowCardinality(String), document String

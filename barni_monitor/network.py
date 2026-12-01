@@ -80,7 +80,7 @@ def read_url(url, host):
     raise SourceError("ERR_SOURCE_UNAVAILABLE", "Redirect limit exceeded")
 
 
-def rendered(url, host):
+def rendered(url, host, wait_selector=None):
     from playwright.sync_api import sync_playwright
     allowed(url, host)
     with sync_playwright() as pw:
@@ -104,8 +104,9 @@ def rendered(url, host):
             response = page.goto(url, wait_until="domcontentloaded", timeout=15_000)
             if response is not None and response.status in (403, 429):
                 raise SourceError("ERR_ANTIBOT_BLOCKED", f"HTTP {response.status}")
+            selector = wait_selector or "script[type='application/ld+json']"
             try:
-                page.wait_for_selector("script[type='application/ld+json']", state="attached", timeout=3000)
+                page.wait_for_selector(selector, state="attached", timeout=4000)
             except pw_timeout():
                 pass
             return page.content()
@@ -436,7 +437,8 @@ def external_offers(source, item, config):
     if not offers and re.search(r"\bcaptcha\b|подтвердите, что вы не робот", " ".join(parser.visible), re.I):
         raise SourceError("ERR_ANTIBOT_BLOCKED", "Challenge page")
     if not offers and item.get("render"):
-        html = rendered(url, host)
+        wait_selector = (item.get("css") or {}).get("card")
+        html = rendered(url, host, wait_selector=wait_selector)
         parser, offers = web_offers(html, url, host, segment)
         if not offers and item.get("css"):
             offers = [row for row in css_offers(html, url, segment, item["css"]) if row["price"] and row["name"]]

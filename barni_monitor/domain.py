@@ -17,6 +17,7 @@ except ImportError:
 CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding="utf-8"))
 BY_SKU = {row["sku"]: row for row in CATALOG}
 UNITS = re.compile(r"(\d+)\s*(тб|tb|гб|gb)(?![a-zа-я])", flags=re.I)
+BRAND_ALIASES = {"bloody": "a4tech", "a4tech bloody": "a4tech"}
 
 
 def now():
@@ -33,6 +34,11 @@ def digest(*values):
 
 def normalized(text):
     text = unicodedata.normalize("NFKC", str(text or "")).casefold().replace("ё", "е")
+    text = re.sub(
+        r"(?<!\d)(\d{3,4})\s*(?:гб|gb)\s*[/+\-\s]\s*(\d{1,2})\s*(?:гб|gb)(?!\w)",
+        lambda m: f"{m[2]}/{m[1]} gb" if int(m[1]) >= 64 and int(m[2]) <= 32 else f"{m[1]} gb {m[2]} gb",
+        text,
+    )
     text = re.sub(r"(?<!\d)(\d{1,2})\s*(?:гб|gb)?\s*[/+]\s*(\d{2,4})\s*(гб|gb)(?!\w)", r"\1/\2 gb", text)
     text = UNITS.sub(lambda m: f"{int(m[1]) * (1024 if m[2] in ('тб', 'tb') else 1)} gb", text)
     return " ".join(re.sub(r"[^\w/]+", " ", text).split())
@@ -40,6 +46,22 @@ def normalized(text):
 
 def contains(needle, text):
     return bool(re.search(rf"(?<!\w){re.escape(needle)}(?!\w)", text))
+
+
+def brand_matches(offer_brand, name, target_brand):
+    norm_offer = normalized(offer_brand)
+    norm_offer = BRAND_ALIASES.get(norm_offer, norm_offer)
+    if norm_offer == target_brand or contains(target_brand, name):
+        return True
+    return any(contains(alias, name) for alias, canonical in BRAND_ALIASES.items() if canonical == target_brand)
+
+
+def guards_match(product, attributes):
+    return all(
+        contains(normalized(guard), attributes) if any(ch.isdigit() for ch in guard)
+        else normalized(guard) in attributes
+        for guard in product["guards"]
+    )
 
 
 def match_offer(offer, catalog=CATALOG):
@@ -58,15 +80,20 @@ def match_offer(offer, catalog=CATALOG):
         if offer["category"] and offer["category"] != product["category"]:
             continue
         brand = normalized(product["brand"])
-        if normalized(offer["brand"]) != brand and not contains(brand, name):
+        if not brand_matches(offer["brand"], name, brand):
+            continue
+        if any(contains(normalized(bad), identity) for bad in product.get("forbidden", ())):
             continue
         model = normalized(product["model"])
         if contains(model, identity):
-            if all(contains(normalized(guard), attributes) if any(ch.isdigit() for ch in guard)
-                   else normalized(guard) in attributes for guard in product["guards"]):
+            if guards_match(product, attributes):
                 return product["sku"], "auto", "model_and_attributes", 1.0
             candidates.append((0.79, product["sku"], "missing_or_conflicting_attributes"))
             continue
+        if any(contains(normalized(alias), identity) for alias in product.get("aliases", ())):
+            if guards_match(product, attributes):
+                candidates.append((0.83, product["sku"], "alias_and_attributes"))
+                continue
         score = token_sort_ratio(normalized(f"{product['brand']} {product['model']}"), name) / 100
         if score >= 0.65:
             candidates.append((min(score, 0.84), product["sku"], "fuzzy_review"))
@@ -80,7 +107,13 @@ def amount(value):
     if isinstance(value, bool):
         raise ValueError("Boolean price")
     if isinstance(value, str):
-        value = re.sub(r"\s+", "", value).replace("₽", "").replace(",", ".")
+        cleaned = re.sub(r"[\s\u00a0\u202f]+", "", value)
+        cleaned = re.sub(r"(?:₽|руб\.?|RUB|\$|USD|¥|CNY|€|EUR)", "", cleaned, flags=re.I)
+        if re.fullmatch(r"-?\d{1,3}(?:,\d{3})+(?:\.\d+)?", cleaned):
+            cleaned = cleaned.replace(",", "")
+        elif "," in cleaned and "." not in cleaned:
+            cleaned = cleaned.replace(",", ".")
+        value = cleaned
     try:
         number = Decimal(str(value))
         if not number.is_finite() or not 0 < number < 1_000_000_000_000:

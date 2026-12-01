@@ -266,6 +266,42 @@ function renderPromos(offers) {
   if (!cards.length) $("promo-cards").append(element("p", "В выбранном сегменте пока нет подтверждённых акций.", "empty"));
 }
 
+function formatAttributes(row) {
+  const attrs = row.attributes || {};
+  const entries = Object.entries(attrs)
+    .filter(([, val]) => val !== null && val !== undefined && val !== "" && !(Array.isArray(val) && !val.length))
+    .map(([key, val]) => {
+      if (key === "additionalProperty" && Array.isArray(val)) {
+        return val.map(p => (p && p.name && p.value != null ? `${p.name}: ${p.value}` : "")).filter(Boolean).join("; ");
+      }
+      if (typeof val === "object") return `${key}: ${JSON.stringify(val)}`;
+      return `${key}: ${val}`;
+    })
+    .filter(Boolean);
+  if (row.description) entries.push(`Описание: ${row.description}`);
+  return entries.length ? entries.join(" · ") : "Нет дополнительных характеристик";
+}
+
+function renderSpecsHistory(history) {
+  const root = $("specs-history");
+  if (!root) return;
+  if (!history.length) {
+    $("specs-count").textContent = "";
+    root.replaceChildren(element("p", "Наблюдений с характеристиками пока нет.", "empty"));
+    return;
+  }
+  const ordered = [...history].sort((a, b) => Date.parse(b.observed_at) - Date.parse(a.observed_at));
+  $("specs-count").textContent = `${ordered.length} зап.`;
+  const rows = ordered.slice(0, 30).map(row => tableRow([
+    sourceLink(storeName(row.source), row.url),
+    localDate(row.observed_at),
+    money(row.price_minor, row.currency),
+    offerStock(row),
+    formatAttributes(row),
+  ]));
+  root.replaceChildren(table(["Источник", "Наблюдение", "Цена", "Наличие", "Характеристики и описание"], rows));
+}
+
 function renderMarket() {
   const chosen = $("segment").value;
   const isRetail = row => ["b2c_ru", "reference"].includes(row.segment);
@@ -273,14 +309,16 @@ function renderMarket() {
   const offers = productData.current.filter(included);
   const history = productData.history.filter(included);
   const own = priceDraft().minor;
-  const comparable = row => (isRetail(row) || chosen === "case_fixture") && row.currency === "RUB";
-  const prices = offers.filter(row => comparable(row) && (row.in_stock === true || chosen === "case_fixture"))
+  const hasRetailRub = offers.some(row => isRetail(row) && row.currency === "RUB");
+  const fixtureFallback = chosen === "all" && !hasRetailRub;
+  const comparable = row => (isRetail(row) || chosen === "case_fixture" || (fixtureFallback && row.segment === "case_fixture")) && row.currency === "RUB";
+  const prices = offers.filter(row => comparable(row) && (row.in_stock === true || row.segment === "case_fixture"))
     .map(row => row.price_minor);
   const lowest = prices.length ? Math.min(...prices) : null;
   const promos = offers.filter(row => row.discount_pct > 0 || row.promo);
   $("metrics").replaceChildren(...[
     ["Наша цена", money(own)],
-    [chosen === "case_fixture" ? "Минимум в учебных данных" : "Минимум среди товаров в наличии", money(lowest)],
+    [chosen === "case_fixture" || fixtureFallback ? "Минимум в учебных данных" : "Минимум среди товаров в наличии", money(lowest)],
     ["Минимум к нашей цене", comparePrice(lowest, own)],
     ["Предложений с акциями", promos.length],
   ].map(([label, value]) => {
@@ -291,7 +329,7 @@ function renderMarket() {
     return card;
   }));
   renderPromos(promos);
-  renderPriceBars(offers.filter(comparable), own, chosen === "case_fixture");
+  renderPriceBars(offers.filter(comparable), own, chosen === "case_fixture" || fixtureFallback);
   const orderedSegments = ["b2c_ru", "reference", "crossborder_b2c", "telegram_promo", "telegram_price_list", "b2b_wholesale", "case_fixture"];
   offers.sort((a, b) => orderedSegments.indexOf(a.segment) - orderedSegments.indexOf(b.segment) ||
      (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
@@ -308,6 +346,7 @@ function renderMarket() {
     row.firstChild.colSpan = 9;
     $("offers").append(row);
   }
+  renderSpecsHistory(history);
   const window = $("history-range").value;
   const threshold = window === "all" ? 0 : Date.now() - Number(window) * 86400000;
   const points = history.filter(row => row.rub_minor != null && Date.parse(row.observed_at) >= threshold);

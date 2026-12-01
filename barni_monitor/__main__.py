@@ -29,8 +29,9 @@ class Handler(BaseHTTPRequestHandler):
         except (ValueError, KeyError) as exc:
             status, media, result = 400, "", {"error": str(exc)}
         except Exception:
-            self.send_error(500)
-            raise
+            import traceback
+            traceback.print_exc()
+            status, media, result = 500, "", {"error": "Внутренняя ошибка сервера"}
         data = result if isinstance(result, bytes) else dumps(result).encode()
         self.send_response(status)
         self.send_header("Content-Type", media or "application/json; charset=utf-8")

@@ -4,7 +4,13 @@
     "category": "laptops",
     "brand": "ASUS",
     "model": "E1504TA-BQ403",
-    "guards": [],
+    "aliases": [
+      "Vivobook Go 15"
+    ],
+    "guards": [
+      "8 gb",
+      "256 gb"
+    ],
     "name": "Ноутбук ASUS Vivobook Go 15 E1504TA-BQ403, 15.6\", IPS, Intel N150 0.8 ГГц, 4-ядерный, 8 ГБ LPDDR5, 256 ГБ SSD, Intel Graphics, без операционной системы, серебристый."
   },
   {
@@ -12,6 +18,9 @@
     "category": "laptops",
     "brand": "Huawei",
     "model": "MCLG-X",
+    "aliases": [
+      "MateBook D 16"
+    ],
     "guards": [
       "13700H",
       "16 gb",
@@ -24,7 +33,13 @@
     "category": "laptops",
     "brand": "Acer",
     "model": "AG14-I71M-53GM",
-    "guards": [],
+    "aliases": [
+      "Aspire Go"
+    ],
+    "guards": [
+      "16 gb",
+      "512 gb"
+    ],
     "name": "Ноутбук Acer Aspire Go AG14-I71M-53GM, 14\", IPS, Intel Core Ultra 5 125H 1.2 ГГц, 14-ядерный, 16 ГБ LPDDR5x, 512 ГБ SSD, Intel Arc, без операционной системы, серый."
   },
   {
@@ -32,6 +47,9 @@
     "category": "phones",
     "brand": "Apple",
     "model": "iPhone 18 Pro",
+    "forbidden": [
+      "pro max"
+    ],
     "guards": [
       "1024 gb",
       "бургунди"
@@ -65,6 +83,9 @@
     "category": "disks",
     "brand": "Toshiba",
     "model": "HDTB510EK3AA",
+    "aliases": [
+      "Canvio Basics"
+    ],
     "guards": [
       "1024 gb"
     ],
@@ -75,6 +96,9 @@
     "category": "disks",
     "brand": "Seagate",
     "model": "STKM5000400",
+    "aliases": [
+      "Expansion Portable"
+    ],
     "guards": [
       "5120 gb"
     ],
