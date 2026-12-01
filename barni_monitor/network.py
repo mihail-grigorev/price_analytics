@@ -12,7 +12,7 @@ from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.robotparser import RobotFileParser
 
 from .domain import BY_SKU, amount, normalized
-from .sources import WEB, RUNTIME, SourceError, StructuredHTML, check_url, structured_offers
+from .sources import WEB, RUNTIME, SourceError, StructuredHTML, check_url, objects, structured_offers
 
 AGENT = "MerlionTechPriceMonitor/1.0"
 MAX_BYTES = 5_000_000
@@ -361,6 +361,53 @@ def storefront_offer(html, url, source, segment):
     }
 
 
+def biggeek_sim_variant(html, offer):
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    scope = soup.select_one(".prod-info-price__check-list")
+    items = scope.select('.prod-variant-picker-ssr [data-slug="nano-sim_i_esim"][data-variation-id][data-price]') if scope else []
+    if len(items) != 1 or not has_price(items[0]["data-price"]):
+        raise SourceError("ERR_VARIANT_UNVERIFIED", "BigGeek did not publish an unambiguous nano-SIM + eSIM price")
+    item = items[0]
+    price = item["data-price"]
+    variant = item["data-variation-id"]
+    previous = item.get("data-old-price")
+    stock = None
+    marker = re.search(r'"variantCharacteristicPicker"\s*:\s*', html)
+    if marker:
+        try:
+            picker, _ = json.JSONDecoder().raw_decode(html, marker.end())
+        except ValueError:
+            picker = {}
+        for option in objects(picker):
+            option_id = option.get("variantId", option.get("id"))
+            if (str(option_id) == variant and has_price(option.get("price")) and
+                    amount(option["price"]) == amount(price) and isinstance(option.get("isAvailable"), bool)):
+                stock = option["isAvailable"]
+                break
+    offer.update(price=price, in_stock=stock, method="biggeek_sim_variant",
+                 old_price=previous if has_price(previous) and amount(previous) > amount(price) else None,
+                 external_id=f'{offer["external_id"]}|{variant}')
+    if scope.select_one('a[href$="/trade-in"]'):
+        offer["promo"] = offer.get("promo") or "Trade-in"
+
+
+def case_iphone_details(html, source, offer, attributes):
+    title = offer.get("name") or ""
+    name = normalized(title)
+    if not re.search(r"\biphone 18 pro\b(?! max\b)", name):
+        raise SourceError("ERR_VARIANT_UNVERIFIED", "The page does not describe the iPhone 18 Pro model")
+    if source == "biggeek":
+        biggeek_sim_variant(html, offer)
+    else:
+        evidence = " ".join((title, str(offer.get("description") or ""), json.dumps(attributes, ensure_ascii=False)))
+        if not re.search(r"\b(?:nano[ -]*)?sim\s*(?:[+/&,]|и|and)\s*e[ -]?sim\b", evidence, re.I):
+            raise SourceError("ERR_VARIANT_UNVERIFIED", "Physical SIM + eSIM configuration is not explicit")
+    if re.search(r"\bburgundy\b|\bбордов|\bбургунд|темно вишнев", name):
+        attributes["color"] = "бургунди"
+    attributes["sim_variant"] = "nano-SIM + eSIM"
+
+
 def external_offers(source, item, config):
     host, segment = WEB[source][1:3]
     url = item["url"]
@@ -402,6 +449,9 @@ def external_offers(source, item, config):
         if counts[offer["external_id"]] > 1:
             raise SourceError("ERR_AMBIGUOUS_OFFER", "Multiple offers share the same identity")
         attributes = dict(offer.get("attributes") or {})
+        iphone = item.get("sku") == 4 or re.search(r"\biphone 18 pro\b", normalized(offer.get("name")))
+        if iphone:
+            case_iphone_details(html, source, offer, attributes)
         if str(offer.get("brand", "")).strip().casefold() == "bloody":
             attributes["source_brand"] = offer["brand"]
             offer["brand"] = "A4TECH"
@@ -409,6 +459,6 @@ def external_offers(source, item, config):
                 or not attributes.get("color") and re.search(r"\bblack\b", offer["name"] or "", re.I)):
             attributes["color"] = "чёрный"
         offer["attributes"] = attributes
-        if source == "biggeek" and len(offers) == 1:
+        if source == "biggeek" and len(offers) == 1 and not iphone:
             biggeek_price_details(html, offer)
         yield offer | {"fx": config.get("fx", {}).get(str(offer.get("currency", "")).upper(), {})}

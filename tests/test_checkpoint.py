@@ -10,7 +10,7 @@ from unittest.mock import patch
 from barni_monitor import collect as jobs, sources, store
 from barni_monitor.api import dispatch
 from barni_monitor.domain import amount, match_offer
-from barni_monitor.network import biggeek_price_details, web_offers
+from barni_monitor.network import biggeek_price_details, case_iphone_details, web_offers
 from barni_monitor.public_promos import parse_public_promos
 from barni_monitor.sources import FIXTURES, SourceError, StructuredHTML, check_url, structured_offers
 from barni_monitor.stream import price_alert
@@ -19,6 +19,28 @@ FIXTURE_DIR = sources.FIXTURE_DIR
 
 
 class DomainTest(unittest.TestCase):
+    @unittest.skipUnless(find_spec("bs4"), "requires BeautifulSoup from requirements.txt")
+    def test_biggeek_iphone_uses_the_physical_sim_variant_price(self):
+        body = """<div class="prod-info-price__check-list">
+          <div class="prod-variant-picker-ssr">
+            <div data-slug="esim" data-variation-id="15" data-price="176990"></div>
+            <div data-slug="nano-sim_i_esim" data-variation-id="16" data-price="188990" data-old-price="219990"></div>
+          </div></div>
+          <script>const item={"variantCharacteristicPicker":{"values":[
+            {"variantId":15,"price":176990,"isAvailable":false},
+            {"variantId":16,"price":188990,"isAvailable":true}
+          ]}};</script>"""
+        offer = {"name": "Apple iPhone 18 Pro 1 ТБ Бордовый", "external_id": "phone", "price": 176990}
+        attributes = {}
+        case_iphone_details(body, "biggeek", offer, attributes)
+        self.assertEqual((offer["price"], offer["old_price"], offer["in_stock"], offer["external_id"]),
+                         ("188990", "219990", True, "phone|16"))
+        self.assertEqual(attributes["color"], "бургунди")
+        for title in ("Apple iPhone 18 Pro 1TB Burgundy (Dual eSIM)",
+                      "Apple iPhone 18 Pro Max 1TB Burgundy (SIM + eSIM)"):
+            with self.subTest(title=title), self.assertRaises(SourceError):
+                case_iphone_details("", "regard", {"name": title}, {})
+
     def test_collection_follows_alternative_card_only_when_access_is_allowed(self):
         broken, alternative = {"url": "https://regard.ru/broken"}, {"url": "https://regard.ru/alternative"}
         raw = {"external_id": "alt", "name": "Acer AG14-I71M-53GM", "price": "78560",

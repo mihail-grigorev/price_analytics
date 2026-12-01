@@ -12,7 +12,8 @@ const sourceStates = {
   found: "Есть цена", review: "Проверка конфигурации", different_category: "Другая категория витрины",
   blocked: "Доступ ограничен", unavailable: "Сбор не удался",
   no_price: "Цена в карточке не подтверждена",
-  no_candidate: "Нет ссылки на карточку", no_offer: "Подтверждённое предложение не найдено",
+  variant_unverified: "Конфигурация карточки не подтверждена",
+  no_candidate: "Ссылка на точную карточку не найдена", no_offer: "Цена в собранных данных не подтверждена",
   not_checked: "Ожидает проверки",
 };
 let productData, requestIndex = 0, supersetOrigin = "", displayedPriceSku, savingPrice = false;
@@ -117,6 +118,8 @@ function renderCoverage() {
   }, 0);
   $("market-freshness").textContent = latest ? "Последняя проверка товара · " + localDate(latest) : "";
   const extra = sources.filter(item => item.registry === "additional").length;
+  const demo = sources.filter(item => item.segment === "case_fixture" && item.status === "found").length;
+  $("offer-coverage").textContent = `Собраны цены · внешние источники: ${counts - demo} · учебные витрины: ${demo}`;
   $("source-count").textContent = " · " + counts + " с ценами / " + sources.length +
     (extra ? " · " + (sources.length - extra) + " по кейсу + " + extra + " доп." : "");
   $("source-coverage").replaceChildren(table(["Источник", "Тип данных", "Результат", "Проверка"], sources.map(row => tableRow([
@@ -177,6 +180,14 @@ function comparePrice(other, own) {
 
 function offerStock(row) {
   return row.in_stock === true ? "В наличии" : row.in_stock === false ? "Нет в наличии" : "Наличие не указано";
+}
+
+function offerSource(row) {
+  const label = sourceLink(storeName(row.source), row.url);
+  if (!row.attributes?.sim_variant) return label;
+  const detail = element("div");
+  detail.append(label, element("div", row.attributes.sim_variant, "bar-stock"));
+  return detail;
 }
 
 function renderPriceBars(offers, own, demo) {
@@ -285,7 +296,7 @@ function renderMarket() {
   offers.sort((a, b) => orderedSegments.indexOf(a.segment) - orderedSegments.indexOf(b.segment) ||
      (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
   $("offers").replaceChildren(...offers.map(row => tableRow([
-    sourceLink(storeName(row.source), row.url), segmentNames[row.segment] || row.segment,
+    offerSource(row), segmentNames[row.segment] || row.segment,
     money(row.price_minor, row.currency), money(row.old_price_minor, row.currency),
     row.discount_pct == null ? "—" : row.discount_pct.toLocaleString("ru") + "%",
     comparePrice(comparable(row) ? row.price_minor : null, own),

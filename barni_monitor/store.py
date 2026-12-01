@@ -145,6 +145,7 @@ def product_source_coverage(db, sku, current, known_sources):
             state = "different_category"
         elif attempt:
             state = ("blocked" if code in {"ERR_ROBOTS", "ERR_ANTIBOT_BLOCKED"}
+                     else "variant_unverified" if code == "ERR_VARIANT_UNVERIFIED"
                      else "no_price" if code == "ERR_DATA_NOT_FOUND"
                      else "unavailable" if attempt["status"] == "failed"
                      else "no_candidate" if attempt["status"] == "no_candidate" else "no_offer")
