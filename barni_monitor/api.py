@@ -2,14 +2,18 @@
 import csv
 import io
 import os
+import re
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from .collect import collect
-from .domain import BY_SKU, CATALOG
+from .domain import BY_SKU, CATALOG, amount
 from .network import external_config, has_catalog_item
 from .sources import FIXTURES, TELEGRAM, WEB
-from .store import connection, coverage, decide, latest_and_history, product_source_coverage, review_queue
+from .store import (
+    connection, coverage, decide, latest_and_history, own_price, product_source_coverage, review_queue,
+    save_own_price,
+)
 
 STATIC = Path(__file__).with_name("ui")
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
@@ -53,6 +57,16 @@ def dispatch(method, path, query="", body=None):
         if method == "GET" and path == "/health":
             db.execute("SELECT 1")
             return 200, "", {"status": "ok"}
+        if method == "POST" and path.startswith("/api/own-price/"):
+            sku = int(path.rsplit("/", 1)[-1])
+            if sku not in BY_SKU:
+                return 404, "", {"error": "Товар не найден"}
+            if not isinstance(body, dict) or "price" not in body:
+                raise ValueError("Укажите цену в рублях")
+            value = body["price"]
+            if value is not None and (not isinstance(value, str) or not re.fullmatch(r"[0-9]{1,12}(?:[.,][0-9]{1,2})?", value)):
+                raise ValueError("Введите цену в рублях с точностью до двух знаков после запятой")
+            return 200, "", {"own_price": save_own_price(db, sku, None if value is None else amount(value))}
         if method == "GET" and path.startswith("/api/product/"):
             sku = int(path.rsplit("/", 1)[-1])
             if sku not in BY_SKU:
@@ -60,7 +74,7 @@ def dispatch(method, path, query="", body=None):
             current, history = latest_and_history(db, sku)
             config = external_config()
             known_sources = {source for source in WEB if has_catalog_item(source, sku, config)}
-            return 200, "", {"product": BY_SKU[sku], "current": current, "history": history,
+            return 200, "", {"product": BY_SKU[sku], "current": current, "history": history, "own_price": own_price(db, sku),
                              "sources": product_source_coverage(db, sku, current, known_sources)}
         if method == "GET" and path == "/api/audit":
             return 200, "", {

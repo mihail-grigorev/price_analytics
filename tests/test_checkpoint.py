@@ -19,6 +19,20 @@ FIXTURE_DIR = sources.FIXTURE_DIR
 
 
 class DomainTest(unittest.TestCase):
+    def test_own_price_is_validated_persisted_and_scoped_by_sku(self):
+        with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)):
+            self.assertIsNone(dispatch("GET", "/api/product/5")[2]["own_price"])
+            status, _, reply = dispatch("POST", "/api/own-price/5", body={"price": "95000,50"})
+            self.assertEqual(status, 200)
+            self.assertEqual(reply["own_price"]["price_minor"], 9500050)
+            self.assertEqual(dispatch("GET", "/api/product/5")[2]["own_price"], reply["own_price"])
+            self.assertIsNone(dispatch("GET", "/api/product/6")[2]["own_price"])
+            for value in ("0", "1.555", "-70", "9e4", 95000):
+                with self.subTest(value=value), self.assertRaises(ValueError):
+                    dispatch("POST", "/api/own-price/5", body={"price": value})
+            self.assertEqual(dispatch("POST", "/api/own-price/99", body={"price": "95000"})[0], 404)
+            self.assertIsNone(dispatch("POST", "/api/own-price/5", body={"price": None})[2]["own_price"])
+
     def test_conflicting_phone_configuration_is_not_auto_matched(self):
         offer = {"name": "Samsung Galaxy S26 Ultra 12/512Gb чёрный", "brand": "Samsung",
                  "category": "phones", "attributes": {}}

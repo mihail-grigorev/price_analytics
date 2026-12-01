@@ -14,7 +14,7 @@ const sourceStates = {
   no_candidate: "Нет ссылки на карточку", no_offer: "Подтверждённое предложение не найдено",
   not_checked: "Ожидает проверки",
 };
-let productData, requestIndex = 0, supersetOrigin = "";
+let productData, requestIndex = 0, supersetOrigin = "", displayedPriceSku, savingPrice = false;
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -84,9 +84,19 @@ function updateStatus(message = "") {
 
 async function selectProduct() {
   const marker = ++requestIndex;
+  $("own-price").disabled = true;
+  $("own-price-save").disabled = true;
   const data = await api("/api/product/" + $("product").value);
   if (marker !== requestIndex) return;
+  const previous = productData?.own_price?.price_minor ?? null;
+  const keepDraft = displayedPriceSku === data.product.sku && priceDraft().minor !== previous;
   productData = data;
+  if (!keepDraft) {
+    const saved = data.own_price?.price_minor;
+    $("own-price").value = saved == null ? "" : (saved / 100).toLocaleString("ru", {maximumFractionDigits: 2});
+  }
+  displayedPriceSku = data.product.sku;
+  updateOwnPrice();
   $("product-name").textContent = data.product.name;
   const segment = $("segment");
   const oldValue = segment.value;
@@ -126,25 +136,105 @@ function renderSuperset(chosen) {
   $("local-chart").hidden = true;
 }
 
+function priceDraft() {
+  const raw = $("own-price").value.replace(/\s/g, "");
+  const match = raw.match(/^([0-9]{1,12})(?:[.,]([0-9]{1,2}))?$/);
+  const minor = match ? Number(match[1]) * 100 + Number((match[2] || "").padEnd(2, "0")) : 0;
+  const valid = !raw || minor > 0;
+  return {raw, valid, minor: valid && raw ? minor : null};
+}
+
+function updateOwnPrice() {
+  const draft = priceDraft();
+  const saved = productData.own_price?.price_minor ?? null;
+  const dirty = draft.minor !== saved;
+  $("own-price").disabled = savingPrice;
+  $("own-price-save").disabled = savingPrice || !draft.valid || !dirty;
+  $("own-price-save").textContent = !draft.raw && saved != null ? "Убрать цену" : "Сохранить";
+  $("price-note").textContent = savingPrice ? "Сохраняем цену…" :
+    !draft.valid ? "Введите цену больше нуля с точностью до двух знаков после запятой." :
+    dirty ? "Черновик. Сравнение обновлено, сохраните цену для этого товара." :
+    saved != null ? "Сохранено · " + localDate(productData.own_price.updated_at) :
+    "Введите цену, чтобы увидеть сравнение. Цена сохраняется отдельно для каждого товара.";
+}
+
+function comparePrice(other, own) {
+  if (own == null || other == null) return element("span", "—");
+  const delta = other - own;
+  if (!delta) return element("span", "Та же цена", "gap-flat");
+  const percent = (100 * Math.abs(delta) / own).toLocaleString("ru", {maximumFractionDigits: 1});
+  const rank = delta < 0 ? "дешевле" : "дороже";
+  return element("span", money(Math.abs(delta)) + " " + rank + " · " + percent + "%",
+    delta < 0 ? "gap-lower" : "gap-higher");
+}
+
+function offerStock(row) {
+  return row.in_stock === true ? "В наличии" : row.in_stock === false ? "Нет в наличии" : "Наличие не указано";
+}
+
+function promoTypes(row) {
+  const types = [];
+  if (row.discount_pct > 0) types.push("Скидка " + row.discount_pct.toLocaleString("ru") + "%");
+  for (const [pattern, name] of [
+    [/промокод|купон/i, "Промокод"], [/trade[ -]?in|трейд/i, "Trade-in"],
+    [/подар|бесплатно/i, "Подарок"], [/бонус|кешб|кэшб/i, "Бонусы"],
+    [/рассроч/i, "Рассрочка"], [/специальная цена|спеццен/i, "Спеццена"],
+  ]) {
+    if (pattern.test(row.promo || "")) types.push(name);
+  }
+  return types.length ? types : ["Промо"];
+}
+
+function renderPromos(offers) {
+  const suffix = new Intl.PluralRules("ru").select(offers.length);
+  $("promo-count").textContent = offers.length ?
+    offers.length + " " + ({one: "предложение", few: "предложения"}[suffix] || "предложений") : "";
+  const cards = offers.map(row => {
+    const card = element("article", undefined, "promo-card");
+    const heading = element("h3");
+    heading.append(sourceLink(storeName(row.source), row.url));
+    const tags = element("div", undefined, "promo-tags");
+    tags.append(...promoTypes(row).map(label => element("span", label, "promo-tag")));
+    const price = element("div", undefined, "promo-price");
+    price.append(element("strong", money(row.price_minor, row.currency)));
+    if (row.old_price_minor > row.price_minor) {
+      price.append(element("del", money(row.old_price_minor, row.currency)),
+        element("span", "Экономия " + money(row.old_price_minor - row.price_minor, row.currency), "promo-saving"));
+    }
+    card.append(element("p", segmentNames[row.segment] || row.segment, "promo-segment"), heading, tags, price);
+    if (row.promo) card.append(element("p", row.promo, "promo-conditions"));
+    card.append(element("p", offerStock(row) + " · Проверено " + localDate(row.observed_at), "promo-meta"));
+    return card;
+  });
+  $("promo-cards").replaceChildren(...cards);
+  if (!cards.length) $("promo-cards").append(element("p", "В выбранном сегменте пока нет подтверждённых акций.", "empty"));
+}
+
 function renderMarket() {
   const chosen = $("segment").value;
   const isRetail = row => ["b2c_ru", "reference"].includes(row.segment);
   const included = row => chosen === "all" || (chosen === "market" ? isRetail(row) : row.segment === chosen);
   const offers = productData.current.filter(included);
   const history = productData.history.filter(included);
-  const prices = offers.filter(row => (chosen !== "all" || isRetail(row)) && row.in_stock !== false)
-    .map(row => row.rub_minor).filter(value => value != null);
-  const live = new Set(productData.current.filter(row => row.segment !== "case_fixture").map(row => row.source));
-  const discounts = offers.filter(row => row.discount_pct > 0 || row.promo).length;
+  const own = priceDraft().minor;
+  const comparable = row => (isRetail(row) || chosen === "case_fixture") && row.currency === "RUB";
+  const prices = offers.filter(row => comparable(row) && (row.in_stock === true || chosen === "case_fixture"))
+    .map(row => row.price_minor);
+  const lowest = prices.length ? Math.min(...prices) : null;
+  const promos = offers.filter(row => row.discount_pct > 0 || row.promo);
   $("metrics").replaceChildren(...[
-    ["Внешних источников с ценой", `${live.size} / ${productData.sources.filter(row => row.segment !== "case_fixture").length}`],
-    [chosen === "all" ? "Минимум в рознице РФ" : "Минимальная цена в рублях", money(prices.length ? Math.min(...prices) : null)],
-    ["Скидки и промо в таблице", discounts],
+    ["Наша цена", money(own)],
+    [chosen === "case_fixture" ? "Минимум в учебных данных" : "Минимум среди товаров в наличии", money(lowest)],
+    ["Минимум к нашей цене", comparePrice(lowest, own)],
+    ["Предложений с акциями", promos.length],
   ].map(([label, value]) => {
     const card = element("div", undefined, "metric");
-    card.append(element("p", label), element("strong", value));
+    const headline = element("strong");
+    headline.append(value instanceof Node ? value : String(value));
+    card.append(element("p", label), headline);
     return card;
   }));
+  renderPromos(promos);
   const orderedSegments = ["b2c_ru", "reference", "crossborder_b2c", "telegram_promo", "telegram_price_list", "b2b_wholesale", "case_fixture"];
   offers.sort((a, b) => orderedSegments.indexOf(a.segment) - orderedSegments.indexOf(b.segment) ||
      (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
@@ -152,12 +242,13 @@ function renderMarket() {
     sourceLink(storeName(row.source), row.url), segmentNames[row.segment] || row.segment,
     money(row.price_minor, row.currency), money(row.old_price_minor, row.currency),
     row.discount_pct == null ? "—" : row.discount_pct.toLocaleString("ru") + "%",
-    row.in_stock === true ? "В наличии" : row.in_stock === false ? "Нет в наличии" : "Нет данных",
+    comparePrice(comparable(row) ? row.price_minor : null, own),
+    offerStock(row),
     row.promo || "—", localDate(row.observed_at),
   ], {2: "money"})));
   if (!offers.length) {
     const row = tableRow(["Наблюдений для этого товара пока нет."]);
-    row.firstChild.colSpan = 8;
+    row.firstChild.colSpan = 9;
     $("offers").append(row);
   }
   const total = history.filter(row => row.rub_minor != null).length;
@@ -288,6 +379,34 @@ document.querySelectorAll("nav button").forEach(button => button.addEventListene
 
 $("product").addEventListener("change", safe(selectProduct));
 $("segment").addEventListener("change", renderMarket);
+$("own-price").addEventListener("input", () => {
+  updateOwnPrice();
+  renderMarket();
+});
+$("own-price-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  if (!productData || $("own-price-save").disabled) return;
+  const sku = productData.product.sku;
+  const draft = priceDraft();
+  savingPrice = true;
+  updateOwnPrice();
+  let error;
+  try {
+    const data = await api("/api/own-price/" + sku, {
+      method: "POST", headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({price: draft.raw || null}),
+    });
+    if (productData.product.sku === sku) productData.own_price = data.own_price;
+  } catch (failure) {
+    error = failure.message;
+  } finally {
+    savingPrice = false;
+    if (String(productData.product.sku) === $("product").value) {
+      updateOwnPrice();
+      if (error && productData.product.sku === sku) $("price-note").textContent = error;
+    }
+  }
+});
 $("bi-refresh").addEventListener("click", () => {
   const frame = $("bi-frame");
   frame.src = frame.src;

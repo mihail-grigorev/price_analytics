@@ -8,7 +8,7 @@ body { margin: 0 }
 .top strong { font-size: 21px; letter-spacing: -.04em }
 .top strong span { color: #a7beff }
 nav { display: flex; gap: 5px }
-button, select, .secondary { font: inherit; border-radius: 8px; padding: 9px 13px; border: 1px solid var(--border); background: white; color: inherit }
+button, select, input, .secondary { font: inherit; border-radius: 8px; padding: 9px 13px; border: 1px solid var(--border); background: white; color: inherit }
 button, .secondary { cursor: pointer; font-weight: 650 }
 nav button { background: transparent; border-color: transparent; color: #dbe5ff }
 nav button[aria-current] { background: #31466f; color: white }
@@ -24,13 +24,35 @@ select { width: 100%; text-overflow: ellipsis }
 button:disabled { opacity: .58; cursor: wait }
 .product-name, #status, #history-note { color: var(--muted); font-size: 13px }
 #status:empty { display: none }
-.metrics { display: grid; gap: 12px; grid-template-columns: repeat(3, 1fr); margin: 17px 0 }
+.metrics { display: grid; gap: 12px; grid-template-columns: repeat(4, minmax(0, 1fr)); margin: 17px 0 }
 .metric, .panel { border: 1px solid var(--border); border-radius: 12px; background: white }
 .metric { padding: 15px }
 .metric p { margin: 0 0 4px; color: var(--muted); font-size: 13px }
 .metric strong { font-size: clamp(19px, 3vw, 28px); letter-spacing: -.04em }
 .panel { margin: 16px 0; padding: 16px }
 .panel-head { margin-bottom: 12px }
+.price-basis { display: flex; flex-wrap: wrap; align-items: end; gap: 12px 18px; border-left: 4px solid var(--blue) }
+.price-basis form { display: flex; flex-wrap: wrap; align-items: end; gap: 8px }
+.price-field { min-width: 0 }
+#own-price { width: min(100%, 210px) }
+#price-note, #promo-count { color: var(--muted); font-size: 13px }
+#price-note { margin: 0 0 8px }
+.promo-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(100%, 265px), 1fr)); gap: 12px }
+.promo-card { min-width: 0; border: 1px solid #d5e0f1; background: #f7faff; border-radius: 10px; padding: 15px; overflow-wrap: anywhere }
+.promo-card h3 { margin: 3px 0 8px; font-size: 18px }
+.promo-card a { color: var(--blue) }
+.promo-tags, .promo-price { display: flex; flex-wrap: wrap; align-items: center; gap: 7px }
+.promo-tag { padding: 3px 7px; border-radius: 5px; background: #e8effb; color: #234e91; font-weight: 650; font-size: 12px }
+.promo-price { margin-top: 10px }
+.promo-price strong { font-size: 23px }
+.promo-segment, .promo-price del, .promo-meta { color: var(--muted); font-size: 13px }
+.promo-segment, .promo-meta { margin: 0 }
+.promo-meta { margin-top: 10px }
+.promo-conditions { margin: 10px 0 0; font-size: 14px; line-height: 1.5 }
+.promo-saving, .gap-lower { color: #096444; font-weight: 700 }
+.gap-higher { color: #9c431a; font-weight: 700 }
+.gap-flat { color: var(--muted) }
+.metric .gap-lower, .metric .gap-higher, .metric .gap-flat { font-size: clamp(14px, 2vw, 22px); letter-spacing: -.025em }
 .scroll { overflow: auto }
 table { width: 100%; border-collapse: collapse; font-size: 13px }
 th { background: #edf2fb; color: #34486c; text-align: left; white-space: nowrap }
@@ -47,5 +69,5 @@ svg { display: block; width: 100%; min-height: 125px }
 #source-details summary { font-weight: 650; cursor: pointer; margin-bottom: 10px }
 #source-count { color: var(--muted); font-weight: 500 }
 :focus-visible { outline: 3px solid #5b86ff; outline-offset: 2px }
-@media (max-width: 720px) { .shell { width: calc(100% - 22px) } .top-inner, .heading { flex-wrap: wrap; padding: 10px 0 } .controls { grid-template-columns: 1fr 1fr } .controls > :first-child { grid-column: 1 / -1 } nav button { padding: 6px } }
+@media (max-width: 720px) { .shell { width: calc(100% - 22px) } .top-inner, .heading { flex-wrap: wrap; padding: 10px 0 } .controls { grid-template-columns: 1fr 1fr } .controls > :first-child { grid-column: 1 / -1 } .metrics { grid-template-columns: repeat(2, minmax(0, 1fr)) } nav button { padding: 6px } }
 @media (max-width: 380px) { .metrics { grid-template-columns: 1fr } }

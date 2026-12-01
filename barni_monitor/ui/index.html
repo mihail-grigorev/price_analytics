@@ -18,8 +18,20 @@
     <section id="market">
       <div class="controls"><div><label for="product">Товар тестового набора</label><select id="product"></select></div><div><label for="segment">Сегмент</label><select id="segment"></select></div><button id="collect" class="primary" type="button">Найти цены и акции</button></div>
       <p class="product-name" id="product-name"></p>
+      <section class="panel price-basis" aria-label="Наша цена">
+        <form id="own-price-form">
+          <div class="price-field"><label for="own-price">Наша цена, ₽</label>
+            <input id="own-price" type="text" inputmode="decimal" maxlength="24" placeholder="Например, 95 000" aria-describedby="price-note" disabled></div>
+          <button type="submit" id="own-price-save" disabled>Сохранить</button>
+        </form>
+        <p id="price-note" role="status">Введите цену, чтобы увидеть сравнение. Цена сохраняется отдельно для каждого товара.</p>
+      </section>
       <div class="metrics" id="metrics"></div>
-      <section class="panel"><div class="panel-head"><h2>Сравнение цен и акций</h2></div><div class="scroll"><table><thead><tr><th>Источник</th><th>Тип данных</th><th>Цена</th><th>До скидки</th><th>Скидка</th><th>Наличие</th><th>Промо и условия</th><th>Наблюдение</th></tr></thead><tbody id="offers"></tbody></table></div></section>
+      <section class="panel">
+        <div class="panel-head"><h2>Акции и условия конкурентов</h2><span id="promo-count"></span></div>
+        <div id="promo-cards" class="promo-grid"></div>
+      </section>
+      <section class="panel"><div class="panel-head"><h2>Сравнение с нашей ценой</h2></div><div class="scroll"><table><thead><tr><th>Источник</th><th>Тип данных</th><th>Цена</th><th>До скидки</th><th>Скидка</th><th>К нашей цене</th><th>Наличие</th><th>Промо и условия</th><th>Наблюдение</th></tr></thead><tbody id="offers"></tbody></table></div></section>
       <section class="panel" id="bi-panel" hidden>
         <div class="panel-head"><h2>Графики Superset</h2><div class="bi-actions"><button type="button" id="bi-refresh">Обновить графики</button><a id="bi-link" target="_blank" rel="noopener">Открыть в отдельной вкладке</a></div></div>
         <iframe id="bi-frame" title="История и сравнение цен в Superset" loading="lazy"></iframe>

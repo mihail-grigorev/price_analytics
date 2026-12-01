@@ -35,6 +35,10 @@ CREATE TABLE IF NOT EXISTS outbox (
  topic TEXT NOT NULL, event_key TEXT NOT NULL, document TEXT NOT NULL,
  queued_at TEXT NOT NULL, delivered_at TEXT, PRIMARY KEY(topic, event_key)
 );
+CREATE TABLE IF NOT EXISTS own_prices (
+ sku INTEGER PRIMARY KEY, price_minor INTEGER NOT NULL CHECK(price_minor > 0),
+ updated_at TEXT NOT NULL
+);
 """
 
 
@@ -60,6 +64,22 @@ def save_offer(db, offer):
         VALUES (:event_id, :run_id, :sku, :source, :external_id, :observed_at, :status, :document)""",
         offer | {"document": dumps(offer)})
     return result.rowcount
+
+
+def own_price(db, sku):
+    row = db.execute("SELECT price_minor, updated_at FROM own_prices WHERE sku=?", (sku,)).fetchone()
+    return dict(row) if row else None
+
+
+def save_own_price(db, sku, price_minor):
+    if price_minor is None:
+        db.execute("DELETE FROM own_prices WHERE sku=?", (sku,))
+        return None
+    updated_at = now()
+    db.execute("""INSERT INTO own_prices VALUES (?, ?, ?)
+        ON CONFLICT(sku) DO UPDATE SET price_minor=excluded.price_minor, updated_at=excluded.updated_at
+    """, (sku, price_minor, updated_at))
+    return {"price_minor": price_minor, "updated_at": updated_at}
 
 
 def latest_and_history(db, sku):

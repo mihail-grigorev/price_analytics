@@ -45,6 +45,7 @@ app = FastAPI(title="MerlionTech price monitor", lifespan=lifespan)
 @app.get("/api/review")
 @app.post("/api/review")
 @app.post("/api/collect")
+@app.post("/api/own-price/{sku}")
 async def route(request: Request, sku: int | None = None):
     if request.method == "POST":
         origin = request.headers.get("origin")
@@ -52,7 +53,9 @@ async def route(request: Request, sku: int | None = None):
             return JSONResponse({"error": "Invalid origin"}, status_code=403)
     body = None
     try:
-        if request.method == "POST" and request.url.path == "/api/review":
+        if request.method == "POST" and (
+            request.url.path == "/api/review" or request.url.path.startswith("/api/own-price/")
+        ):
             body = await request.json()
         status, media, data = await run_in_threadpool(
             dispatch, request.method, request.url.path, request.url.query, body,
