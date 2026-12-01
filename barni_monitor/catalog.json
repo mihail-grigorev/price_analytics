@@ -1,0 +1,138 @@
+[
+  {
+    "sku": 1,
+    "category": "laptops",
+    "brand": "ASUS",
+    "model": "E1504TA-BQ403",
+    "guards": [],
+    "name": "Ноутбук ASUS Vivobook Go 15 E1504TA-BQ403, 15.6\", IPS, Intel N150 0.8 ГГц, 4-ядерный, 8 ГБ LPDDR5, 256 ГБ SSD, Intel Graphics, без операционной системы, серебристый."
+  },
+  {
+    "sku": 2,
+    "category": "laptops",
+    "brand": "Huawei",
+    "model": "MCLG-X",
+    "guards": [
+      "13700H",
+      "16 gb",
+      "1024 gb"
+    ],
+    "name": "Ноутбук Huawei MateBook D 16 MCLG-X, 16\", 2024, IPS, Intel Core i7 13700H 2.4 ГГц, 14-ядерный, 16 ГБ LPDDR4x, 1 ТБ SSD, Intel Iris Xe Graphics, без операционной системы, серый космос."
+  },
+  {
+    "sku": 3,
+    "category": "laptops",
+    "brand": "Acer",
+    "model": "AG14-I71M-53GM",
+    "guards": [],
+    "name": "Ноутбук Acer Aspire Go AG14-I71M-53GM, 14\", IPS, Intel Core Ultra 5 125H 1.2 ГГц, 14-ядерный, 16 ГБ LPDDR5x, 512 ГБ SSD, Intel Arc, без операционной системы, серый."
+  },
+  {
+    "sku": 4,
+    "category": "phones",
+    "brand": "Apple",
+    "model": "iPhone 18 Pro",
+    "guards": [
+      "1024 gb",
+      "бургунди"
+    ],
+    "name": "Смартфон Apple iPhone 18 Pro 1Tb, 6.3\", OLED, 120 Гц, nano SIM + eSIM, бургунди."
+  },
+  {
+    "sku": 5,
+    "category": "phones",
+    "brand": "Samsung",
+    "model": "Galaxy S26 Ultra",
+    "guards": [
+      "12/256 gb",
+      "черн"
+    ],
+    "name": "Смартфон Samsung Galaxy S26 Ultra 12/256Gb, 6.9\", AMOLED, 120 Гц, 5000 мАч, 2 nano SIM + 2 eSIM, чёрный."
+  },
+  {
+    "sku": 6,
+    "category": "phones",
+    "brand": "TECNO",
+    "model": "Camon 50",
+    "guards": [
+      "12/256 gb",
+      "черн"
+    ],
+    "name": "Смартфон TECNO Camon 50 12/256Gb, 6.78\", AMOLED, 144 Гц, 6500 мАч, 2 nano SIM, чёрный."
+  },
+  {
+    "sku": 7,
+    "category": "disks",
+    "brand": "Toshiba",
+    "model": "HDTB510EK3AA",
+    "guards": [
+      "1024 gb"
+    ],
+    "name": "Внешний жёсткий диск HDD Toshiba Canvio Basics HDTB510EK3AA, 1 ТБ, USB 3.0, чёрный."
+  },
+  {
+    "sku": 8,
+    "category": "disks",
+    "brand": "Seagate",
+    "model": "STKM5000400",
+    "guards": [
+      "5120 gb"
+    ],
+    "name": "Внешний жёсткий диск HDD Seagate Expansion Portable STKM5000400, 5 ТБ, USB 3.0, чёрный."
+  },
+  {
+    "sku": 9,
+    "category": "mice",
+    "brand": "Logitech",
+    "model": "M240 Silent",
+    "guards": [
+      "графит"
+    ],
+    "name": "Мышь беспроводная Logitech M240 Silent, Bluetooth, оптическая, 4000 dpi, графитовая."
+  },
+  {
+    "sku": 10,
+    "category": "mice",
+    "brand": "Genius",
+    "model": "NX-9000BT V2",
+    "guards": [
+      "графит",
+      "черн"
+    ],
+    "name": "Мышь беспроводная Genius NX-9000BT V2, Bluetooth, оптическая, 1600 dpi, графитовая и чёрная."
+  },
+  {
+    "sku": 11,
+    "category": "mice",
+    "brand": "HyperX",
+    "model": "Pulsefire Fuse",
+    "guards": [
+      "черн"
+    ],
+    "name": "Мышь беспроводная HYPERX Pulsefire Fuse, игровая, Bluetooth, оптическая, USB, 12000 dpi, чёрная."
+  },
+  {
+    "sku": 12,
+    "category": "keyboards",
+    "brand": "NuPhy",
+    "model": "AIR75-TW1-F",
+    "guards": [],
+    "name": "Клавиатура NUPHY AIR75-TW1-F, беспроводная, USB, Bluetooth/радиоканал, механическая, чёрная/серая."
+  },
+  {
+    "sku": 13,
+    "category": "keyboards",
+    "brand": "A4TECH",
+    "model": "Bloody MS98 PLUS",
+    "guards": [],
+    "name": "Клавиатура A4TECH Bloody MS98 PLUS, проводная, USB, механическая, магнитная, заводское нанесение кириллицы, чёрная/серая."
+  },
+  {
+    "sku": 14,
+    "category": "keyboards",
+    "brand": "A4TECH",
+    "model": "Bloody S98 Naraka",
+    "guards": [],
+    "name": "Клавиатура A4TECH Bloody S98 Naraka, проводная, USB, механическая, чёрная/красная."
+  }
+]

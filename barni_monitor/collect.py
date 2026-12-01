@@ -1,0 +1,167 @@
+"""Run isolates each source and exposes a stable replay ID."""
+import sqlite3
+from datetime import datetime, timezone
+from uuid import uuid4
+
+from .domain import BY_SKU, digest, dumps, normalize, now
+from .network import external_config, external_offers, robots
+from .sources import FIXTURES, FIXTURE_DIR, WEB, SourceError, fixture_offers
+from .store import connection, save_offer
+
+
+def kafka_publisher():
+    import os
+    bootstrap = os.getenv("KAFKA_BOOTSTRAP")
+    if not bootstrap:
+        return None
+    from confluent_kafka import Producer
+    return Producer({"bootstrap.servers": bootstrap, "enable.idempotence": True, "message.timeout.ms": 10000})
+
+
+def publish(producer, topic, key, record):
+    if producer is None:
+        return
+    results = []
+    producer.produce(topic, key=key, value=dumps(record).encode(),
+                     on_delivery=lambda error, _: results.append(error))
+    if producer.flush(11) or len(results) != 1 or results[0]:
+        raise RuntimeError(f"Delivery to {topic} failed")
+
+
+def enqueue(db, producer, topic, key, record):
+    if producer is not None:
+        db.execute("INSERT OR IGNORE INTO outbox VALUES (?, ?, ?, ?, NULL)",
+                   (topic, key, dumps(record), now()))
+
+
+def flush_outbox(producer=None):
+    import json
+    if producer is None:
+        producer = kafka_publisher()
+    if producer is None:
+        return "disabled"
+    with connection() as db:
+        rows = db.execute("""SELECT * FROM outbox WHERE delivered_at IS NULL
+            ORDER BY queued_at, rowid LIMIT 1000""").fetchall()
+    for row in rows:
+        try:
+            publish(producer, row["topic"], row["event_key"], json.loads(row["document"]))
+        except RuntimeError:
+            return "pending"
+        with connection() as db:
+            db.execute("UPDATE outbox SET delivered_at=? WHERE topic=? AND event_key=?",
+                       (now(), row["topic"], row["event_key"]))
+    return "pending" if len(rows) == 1000 else "delivered"
+
+
+def collect(sources=None, sku=None, run_id=None, scheduled=False):
+    if sku is not None and sku not in BY_SKU:
+        raise ValueError(f"Unknown SKU: {sku}")
+    config = external_config()
+    selections = list(dict.fromkeys(sources or [*FIXTURES, *config.get("sources", {})]))
+    if set(selections) - (FIXTURES.keys() | WEB.keys()):
+        raise ValueError("Unknown source")
+    run_id = run_id or str(uuid4())
+    producer = kafka_publisher()
+    old = None
+    with connection() as db:
+        try:
+            db.execute("INSERT INTO runs VALUES(?, ?, NULL, 'running', ?, ?)",
+                       (run_id, now(), sku, dumps(selections)))
+        except sqlite3.IntegrityError:
+            old = dict(db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
+            if old["requested_sku"] != sku or old["sources"] != dumps(selections):
+                raise ValueError("Run ID already used with different parameters")
+    if old is not None:
+        old["sources"] = [dict(row) for row in source_results(run_id)]
+        return old | {"delivery": flush_outbox(producer)}
+    robots.cache_clear()
+    for source in selections:
+        run_source(run_id, source, sku, config, producer, scheduled)
+    with connection() as db:
+        records = [dict(row) for row in source_results(run_id)]
+        okay = sum(row["status"] == "ok" for row in records)
+        failures = sum(row["errors"] for row in records)
+        usable = sum(row["offers"] for row in records)
+        status = "ok" if not failures and okay else "partial" if usable or okay else "failed"
+        result = dict(id=run_id, finished_at=now(), status=status, requested_sku=sku, sources=records)
+        db.execute("UPDATE runs SET finished_at=?, status=? WHERE id=?", (result["finished_at"], status, run_id))
+    return result | {"delivery": flush_outbox(producer)}
+
+
+def source_results(run_id):
+    with connection() as db:
+        return db.execute("SELECT * FROM source_runs WHERE run_id=? ORDER BY rowid", (run_id,)).fetchall()
+
+
+def run_source(run_id, source, sku, config, producer, scheduled):
+    errors, offers = [], 0
+    observed_at = now()
+    segment_name = FIXTURES[source][2] if source in FIXTURES else None
+    applicable = not (sku and segment_name and BY_SKU[sku]["category"] != segment_name)
+    with connection() as db:
+        previous = db.execute("""SELECT r.finished_at FROM source_runs s JOIN runs r ON r.id=s.run_id
+                WHERE s.source=? AND s.status IN ('ok','partial') AND r.requested_sku IS NULL
+                    AND r.finished_at IS NOT NULL
+                ORDER BY r.finished_at DESC LIMIT 1""", (source,)).fetchone()
+    if scheduled and source in WEB and previous:
+        elapsed = datetime.now(timezone.utc) - datetime.fromisoformat(previous["finished_at"])
+        applicable = elapsed.total_seconds() >= WEB[source][3] * 3600
+
+    def failure(exc, url=None, code=None):
+        code = code or getattr(exc, "code", "ERR_SOURCE_UNAVAILABLE")
+        detail = str(exc)[:650]
+        errors.append({
+            "error_id": digest(run_id, source, code, url, detail), "run_id": run_id,
+            "source": source, "code": code, "detail": detail, "url": url or "",
+            "observed_at": observed_at,
+        })
+
+    def record(raw):
+        nonlocal offers
+        envelope = raw | {"run_id": run_id, "source": source, "observed_at": observed_at}
+        try:
+            offer = normalize(envelope)
+        except (ValueError, ArithmeticError, TypeError) as exc:
+            failure(exc, raw.get("url"), "ERR_INVALID_RECORD")
+            return
+        if sku and offer["sku"] != sku:
+            return
+        with connection() as db:
+            save_offer(db, offer)
+            enqueue(db, producer, "prices.raw", offer["event_id"], envelope)
+        offers += 1
+
+    if applicable and source in FIXTURES:
+        try:
+            html = (FIXTURE_DIR / f"{source}.html").read_text(encoding="utf-8-sig")
+            for raw in fixture_offers(source, html):
+                record(raw)
+        except (OSError, SourceError) as exc:
+            failure(exc, f"{source}.html")
+    elif applicable:
+        items = config.get("sources", {}).get(source, [])
+        if not items:
+            failure("No configured product URLs", code="ERR_SOURCE_CONFIG")
+        for item in items:
+            if sku and item.get("sku") not in (None, sku):
+                continue
+            try:
+                for raw in external_offers(source, item, config):
+                    record(raw)
+            except Exception as exc:
+                failure(exc, item.get("url"))
+
+    status = "skipped" if not applicable else (
+        "partial" if errors and offers else "failed" if errors else "ok"
+    )
+    with connection() as db:
+        db.executemany("""INSERT OR IGNORE INTO errors VALUES
+            (:error_id, :run_id, :source, :code, :detail, :url, :observed_at)""", errors)
+        db.execute("INSERT INTO source_runs VALUES (?, ?, ?, ?, ?)",
+                   (run_id, source, status, offers, len(errors)))
+        for error in errors:
+            enqueue(db, producer, "prices.dlq", error["error_id"], error)
+        audit = {"run_id": run_id, "source": source, "status": status, "offers": offers,
+                 "errors": len(errors), "observed_at": observed_at}
+        enqueue(db, producer, "prices.runs", digest(run_id, source), audit)
