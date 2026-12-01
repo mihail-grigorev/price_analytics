@@ -5,7 +5,7 @@ from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
-from .api import dispatch
+from .api import content_policy, dispatch
 from .collect import collect, flush_outbox
 from .domain import dumps
 from .sources import import_case
@@ -36,7 +36,7 @@ class Handler(BaseHTTPRequestHandler):
         self.send_header("Content-Type", media or "application/json; charset=utf-8")
         self.send_header("Content-Length", str(len(data)))
         self.send_header("X-Content-Type-Options", "nosniff")
-        self.send_header("Content-Security-Policy", "default-src 'self'; style-src 'self'; script-src 'self'")
+        self.send_header("Content-Security-Policy", content_policy())
         self.end_headers()
         self.wfile.write(data)
 

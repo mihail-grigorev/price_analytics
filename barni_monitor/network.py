@@ -5,16 +5,18 @@ import re
 from collections import Counter
 from decimal import Decimal
 from functools import lru_cache
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.parse import urljoin
 from urllib.request import HTTPRedirectHandler, Request, build_opener
 from urllib.robotparser import RobotFileParser
 
-from .domain import amount, normalized
+from .domain import BY_SKU, amount, normalized
 from .sources import WEB, RUNTIME, SourceError, StructuredHTML, check_url, structured_offers
 
 AGENT = "MerlionTechPriceMonitor/1.0"
 MAX_BYTES = 5_000_000
+PUBLIC_CATALOG = json.loads(Path(__file__).with_name("public_catalog.json").read_text(encoding="utf-8"))
 
 
 class NoRedirect(HTTPRedirectHandler):
@@ -26,11 +28,11 @@ def request(url):
     try:
         import httpx
     except ImportError:
-        with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": AGENT}), timeout=12) as res:
+        with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": AGENT}), timeout=6) as res:
             data = res.read(MAX_BYTES + 1)
             encoding = res.headers.get_content_charset() or "utf-8"
     else:
-        with httpx.stream("GET", url, headers={"User-Agent": AGENT}, timeout=12) as res:
+        with httpx.stream("GET", url, headers={"User-Agent": AGENT}, timeout=6) as res:
             if res.is_redirect or res.is_error:
                 raise HTTPError(url, res.status_code, res.reason_phrase, res.headers, None)
             chunks = bytearray()
@@ -70,7 +72,7 @@ def read_url(url, host):
             return request(url)
         except HTTPError as exc:
             destination = exc.headers.get("Location")
-            if exc.code in (403, 429):
+            if exc.code in (401, 403, 429):
                 raise SourceError("ERR_ANTIBOT_BLOCKED", f"HTTP {exc.code}") from exc
             if exc.code not in (301, 302, 303, 307, 308) or not destination:
                 raise
@@ -178,10 +180,101 @@ def external_config():
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
+def has_catalog_item(source, sku, config):
+    if any(item.get("sku") in (None, sku) or sku is None for item in config.get("sources", {}).get(source, [])):
+        return True
+    urls = PUBLIC_CATALOG.get(source, {})
+    return bool(urls if sku is None else urls.get(str(sku)))
+
+
+def discovery_items(source, sku, config):
+    overrides = [item for item in config.get("sources", {}).get(source, [])
+                 if sku is None or item.get("sku") in (None, sku)]
+    seen = set()
+    for item in overrides:
+        seen.add(item["url"])
+        yield item
+    for ident, urls in PUBLIC_CATALOG.get(source, {}).items():
+        if sku is None or int(ident) == sku:
+            for url in urls:
+                if url not in seen:
+                    yield {"sku": int(ident), "url": url}
+    if has_catalog_item(source, sku, config):
+        return
+    key = os.getenv("BRAVE_SEARCH_API_KEY")
+    if not key:
+        return
+    import httpx
+    _, host, _, _ = WEB[source]
+    products = [BY_SKU[sku]] if sku is not None else BY_SKU.values()
+    for product in products:
+        response = httpx.get("https://api.search.brave.com/res/v1/web/search",
+                             params={"q": f'site:{host} "{product["model"]}"', "count": 4},
+                             headers={"X-Subscription-Token": key}, timeout=6)
+        if response.status_code != 200:
+            raise SourceError("ERR_DISCOVERY", f"Search service returned HTTP {response.status_code}")
+        for result in response.json().get("web", {}).get("results", []):
+            url = result.get("url", "")
+            try:
+                parsed = check_url(url, host)
+            except (SourceError, ValueError):
+                continue
+            if parsed.path == "/" or parsed.path.lower().endswith((".pdf", ".docx", ".zip")) or url in seen:
+                continue
+            seen.add(url)
+            yield {"sku": product["sku"], "url": url}
+
+
+def web_offers(html, url, host, segment):
+    parser = extract(html)
+    if parser.canonical:
+        try:
+            canonical = check_url(urljoin(url, parser.canonical), host).geturl()
+        except (SourceError, ValueError):
+            canonical = url
+    else:
+        canonical = url
+    offers = list(structured_offers(parser, canonical, segment))
+    data = parser.meta
+    if not offers and data.get("og:type") in {"product", "product.item"} and all(
+        data.get(key) for key in ("og:title", "product:price:amount", "product:price:currency")
+    ):
+        offers.append({
+            "name": data["og:title"], "price": data["product:price:amount"],
+            "currency": data["product:price:currency"], "url": canonical, "external_id": canonical,
+            "segment": segment, "method": "open_graph_product",
+        })
+    return parser, offers
+
+
+def biggeek_price_details(html, offer):
+    from bs4 import BeautifulSoup
+    card = BeautifulSoup(html, "html.parser").select_one(".prod-info-price")
+    if card is None or offer.get("currency") != "RUB":
+        return
+    row = card.select_one(".prod-info-price__row")
+    old_node = card.select_one(".old-price")
+    if row is None or old_node is None:
+        return
+    displayed = re.search(r"([0-9][0-9\s]*)\s*₽", row.get_text(" ", strip=True))
+    if not displayed:
+        return
+    try:
+        raw_old = old_node.get_text(" ", strip=True)
+        if amount(displayed[1]) != amount(offer["price"]):
+            return
+        if amount(raw_old) > amount(offer["price"]):
+            offer["old_price"] = raw_old
+    except ValueError:
+        return
+    trade_in = card.select_one("a[href$='/trade-in']")
+    if trade_in is not None:
+        offer["promo"] = offer.get("promo") or "Trade-in"
+
+
 def external_offers(source, item, config):
     host, segment = WEB[source][1:3]
     url = item["url"]
-    robots.cache_clear()
     try:
         from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
     except ImportError:
@@ -190,18 +283,16 @@ def external_offers(source, item, config):
         retryable = lambda exc: isinstance(exc, (TimeoutError, URLError)) and (
             not isinstance(exc, HTTPError) or exc.code >= 500
         ) or type(exc).__name__ in {"ConnectError", "ReadTimeout", "ConnectTimeout"}
-        html = Retrying(stop=stop_after_attempt(3), wait=wait_exponential(min=1, max=4),
+        html = Retrying(stop=stop_after_attempt(2), wait=wait_exponential(min=1, max=2),
                         retry=retry_if_exception(retryable), reraise=True)(read_url, url, host)
-    parser = extract(html)
-    offers = list(structured_offers(parser, url, segment))
+    parser, offers = web_offers(html, url, host, segment)
     if not offers and item.get("css"):
         offers = [row for row in css_offers(html, url, segment, item["css"]) if row["price"] and row["name"]]
     if not offers and re.search(r"\bcaptcha\b|подтвердите, что вы не робот", " ".join(parser.visible), re.I):
         raise SourceError("ERR_ANTIBOT_BLOCKED", "Challenge page")
     if not offers and item.get("render"):
         html = rendered(url, host)
-        parser = extract(html)
-        offers = list(structured_offers(parser, url, segment))
+        parser, offers = web_offers(html, url, host, segment)
         if not offers and item.get("css"):
             offers = [row for row in css_offers(html, url, segment, item["css"]) if row["price"] and row["name"]]
     if not offers and item.get("ollama"):
@@ -212,4 +303,11 @@ def external_offers(source, item, config):
     for offer in offers:
         if counts[offer["external_id"]] > 1:
             raise SourceError("ERR_AMBIGUOUS_OFFER", "Multiple offers share the same identity")
+        attributes = dict(offer.get("attributes") or {})
+        if (str(attributes.get("color", "")).casefold() == "black"
+                or not attributes.get("color") and re.search(r"\bblack\b", offer["name"] or "", re.I)):
+            attributes["color"] = "чёрный"
+        offer["attributes"] = attributes
+        if source == "biggeek" and len(offers) == 1:
+            biggeek_price_details(html, offer)
         yield offer | {"fx": config.get("fx", {}).get(str(offer.get("currency", "")).upper(), {})}

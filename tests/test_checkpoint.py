@@ -1,4 +1,6 @@
 from collections import Counter
+from datetime import datetime, timezone
+from importlib.util import find_spec
 import os
 from pathlib import Path
 import tempfile
@@ -8,6 +10,8 @@ from unittest.mock import patch
 from barni_monitor import collect as jobs, sources, store
 from barni_monitor.api import dispatch
 from barni_monitor.domain import amount, match_offer
+from barni_monitor.network import biggeek_price_details
+from barni_monitor.public_promos import parse_public_promos
 from barni_monitor.sources import FIXTURES, SourceError, StructuredHTML, check_url, structured_offers
 from barni_monitor.stream import price_alert
 
@@ -21,6 +25,36 @@ class DomainTest(unittest.TestCase):
         self.assertEqual(match_offer(offer)[:3], (5, "needs_review", "missing_or_conflicting_attributes"))
         offer["name"] = "Samsung Galaxy S26 Ultra 12/256Gb чёрный"
         self.assertEqual(match_offer(offer)[:2], (5, "auto"))
+        offer["name"] = "Samsung Galaxy S26 Ultra, 12 ГБ + 256 ГБ (Чёрный)"
+        self.assertEqual(match_offer(offer)[:2], (5, "auto"))
+
+    @unittest.skipUnless(find_spec("bs4"), "requires BeautifulSoup from requirements.txt")
+    def test_scoped_retail_discount_requires_a_matching_current_price(self):
+        body = """<div class="prod-info-price"><div class="prod-info-price__row">87 990 ₽</div>
+                 <span class="old-price">90 990</span><a href="/trade-in">Trade-in</a></div>"""
+        offer = {"price": 87990, "currency": "RUB"}
+        biggeek_price_details(body, offer)
+        self.assertEqual(offer.get("old_price"), "90 990")
+        self.assertEqual(offer.get("promo"), "Trade-in")
+        other = {"price": 85000, "currency": "RUB"}
+        biggeek_price_details(body, other)
+        self.assertIsNone(other.get("old_price"))
+
+    @unittest.skipUnless(find_spec("bs4"), "requires BeautifulSoup from requirements.txt")
+    def test_public_telegram_requires_variant_single_price_and_recent_post(self):
+        text = """
+          <div class="tgme_widget_message" data-post="pepperru/1">
+            <div class="tgme_widget_message_text"><b>Samsung Galaxy S26 Ultra 12/256 ГБ чёрный</b> — <b>87 990 ₽</b>
+            <br>Samsung Galaxy S26 Ultra 12/512 ГБ чёрный — 99 990 ₽</div>
+            <time datetime="2026-11-28T10:00:00+00:00"></time>
+          </div>
+          <div class="tgme_widget_message" data-post="pepperru/2">
+            <div class="tgme_widget_message_text">Samsung Galaxy S26 Ultra 12/256 ГБ чёрный — 85 990 ₽</div>
+            <time datetime="2026-10-28T10:00:00+00:00"></time>
+          </div>
+        """
+        records = list(parse_public_promos(text, "pepperru", 5, datetime(2026, 12, 1, tzinfo=timezone.utc)))
+        self.assertEqual([(row["event_run_id"], row["price"]) for row in records], [("telegram:pepperru/1", "87990")])
 
     def test_prices_are_minor_units(self):
         self.assertEqual(amount("12 999,75 ₽"), 1299975)
@@ -103,7 +137,8 @@ class DomainTest(unittest.TestCase):
 class FixtureIntegrationTest(unittest.TestCase):
     def test_five_sources_catalog_coverage_idempotency_and_history(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)), \
-                patch.object(jobs, "external_config", return_value={}), patch.dict(os.environ, {"KAFKA_BOOTSTRAP": ""}):
+                patch.object(jobs, "external_config", return_value={}), patch.dict(
+                    os.environ, {"KAFKA_BOOTSTRAP": "", "ENABLE_EXTERNAL_SOURCES": "0"}):
             first = jobs.collect(run_id="first")
             self.assertEqual(first["status"], "ok")
             self.assertEqual({row["source"]: row["offers"] for row in first["sources"]},
@@ -117,6 +152,9 @@ class FixtureIntegrationTest(unittest.TestCase):
             _, _, acer = dispatch("GET", "/api/product/3")
             self.assertEqual(len(acer["history"]), 2)
             self.assertEqual(len(acer["current"]), 1)
+            self.assertEqual(len(acer["sources"]), 26)
+            self.assertEqual([row["source"] for row in acer["sources"] if row["status"] == "found"],
+                             ["technomarket"])
             self.assertIn("ACER5", acer["current"][0]["promo"])
             self.assertEqual(acer["current"][0]["price_minor"], 6299000)
             self.assertIsNone(acer["current"][0]["in_stock"])

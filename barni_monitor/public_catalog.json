@@ -1,0 +1,100 @@
+{
+  "regard": {
+    "5": [
+      "https://www.regard.ru/product/776946/smartfon-samsung-galaxy-s26-ultra-12-256gb-black-sm-s948b-ds"
+    ],
+    "7": [
+      "https://www.regard.ru/product/470394/vnesnii-zestkii-disk-1tb-toshiba-canvio-basics-black-hdtb510ek3aa"
+    ],
+    "8": [
+      "https://www.regard.ru/product/396473/vnesnii-zestkii-disk-5tb-seagate-expansion-portable-black-stkm5000400"
+    ],
+    "9": [
+      "https://www.regard.ru/product/75913/mys-logitech-m240-silent-black-910-007078-7119-7122-7185"
+    ],
+    "14": [
+      "https://www.regard.ru/product/678663/klaviatura-bloody-s98-naraka-blms-plus-black-red"
+    ]
+  },
+  "citilink": {
+    "5": [
+      "https://www.citilink.ru/product/smartfon-samsung-galaxy-s26-ultra-sm-s948b-256gb-12gb-chernyi-3g-4g-6-2161863/"
+    ],
+    "6": [
+      "https://www.citilink.ru/product/smartfon-tecno-camon-50-256gb-12gb-chernyi-3g-4g-6-78-1080x2436-and15-2161286/"
+    ],
+    "7": [
+      "https://www.citilink.ru/product/vneshnii-disk-hdd-toshiba-canvio-basics-hdtb510ek3aa-1tb-chernyi-1915499/"
+    ],
+    "9": [
+      "https://www.citilink.ru/product/mysh-logitech-m240-silent-grafitovyi-opticheskaya-4000dpi-silent-bespr-2014854/"
+    ],
+    "11": [
+      "https://www.citilink.ru/product/mysh-hyperx-pulsefire-fuse-chernyi-optich-12000dpi-besprov-bt-usb-6but-2113300/"
+    ],
+    "12": [
+      "https://www.citilink.ru/product/klaviatura-nuphy-air75-tw1-f-mehanicheskaya-chernyi-seryi-usb-besprovo-1896286/"
+    ],
+    "14": [
+      "https://www.citilink.ru/product/klaviatura-a4tech-bloody-s98-naraka-blms-plus-mehanicheskaya-chernyi-k-1998352/"
+    ]
+  },
+  "nix": {
+    "7": [
+      "https://orel.nix.ru/price.html?section=external_portable_hdd_all"
+    ],
+    "8": [
+      "https://belgorod.nix.ru/price.html?section=external_portable_hdd_seagate"
+    ]
+  },
+  "biggeek": {
+    "5": [
+      "https://biggeek.ru/products/smartfon-samsung-galaxy-s26-ultra-12-gb-256-gb-cernyj-black-snapdragon"
+    ]
+  },
+  "restore": {
+    "5": [
+      "https://re-store.ru/catalog/SM-S948B12256BLK2E1S/"
+    ]
+  },
+  "dns": {
+    "6": [
+      "https://www.dns-shop.ru/product/ce11bf31fd68d9cb/678-smartfon-tecno-camon-50-256-gb-cernyj/"
+    ],
+    "8": [
+      "https://www.dns-shop.ru/product/98991cfbf619ed20/5-tb-vnesnij-hdd-seagate-expansion-stkm5000400/"
+    ]
+  },
+  "mvideo": {
+    "6": [
+      "https://www.mvideo.ru/products/400742493"
+    ]
+  },
+  "eldorado": {
+    "7": [
+      "https://www.eldorado.ru/products/50174819"
+    ]
+  },
+  "yandex_market": {
+    "6": [
+      "https://market.yandex.ru/card/smartfon-tecno-camon-50-256gb-12gb-chernyy-sim/5278386813"
+    ],
+    "7": [
+      "https://market.yandex.ru/card/canvio-basics/4849631837"
+    ],
+    "8": [
+      "https://market.yandex.ru/card/vneshniy-zhestkiy-disk-seagate-expansion-stkm5000400/102347368011"
+    ]
+  },
+  "ozon": {
+    "1": [
+      "https://www.ozon.ru/product/asus-e1504ta-bq403-noutbuk-15-60-intel-n150-ram-8-gb-ssd-256-gb-intel-graphics-bez-sistemy-90nb1541-5929731924/"
+    ],
+    "7": [
+      "https://www.ozon.ru/product/toshiba-1-tb-vneshniy-zhestkiy-disk-hdtb510ek3aa-plastik-chernyy-1759357569/"
+    ],
+    "14": [
+      "https://www.ozon.ru/product/klaviatura-mehanicheskaya-igrovaya-a4tech-bloody-s98-naraka-blms-plus-usb-s-podsvetkoy-rgb-krasnyy-belyy-chernyy-1579327603/"
+    ]
+  }
+}

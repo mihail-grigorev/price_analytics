@@ -16,11 +16,20 @@
     <div class="heading"><div><p class="eyebrow">АНАЛИТИКА КОНКУРЕНТОВ</p><h1 id="page-title">Мониторинг цен</h1></div><a class="secondary" href="/api/coverage.csv" download="coverage.csv">Скачать матрицу CSV</a></div>
     <p id="status" role="status" aria-live="polite"></p>
     <section id="market">
-      <div class="controls"><div><label for="product">Товар тестового набора</label><select id="product"></select></div><div><label for="segment">Сегмент</label><select id="segment"></select></div><button id="collect" class="primary" type="button">Обновить цены</button></div>
+      <div class="controls"><div><label for="product">Товар тестового набора</label><select id="product"></select></div><div><label for="segment">Сегмент</label><select id="segment"></select></div><button id="collect" class="primary" type="button">Найти цены и акции</button></div>
       <p class="product-name" id="product-name"></p>
       <div class="metrics" id="metrics"></div>
-      <section class="panel"><div class="panel-head"><h2>История цен</h2><span id="history-note"></span></div><div id="chart"></div></section>
-      <section class="panel"><div class="panel-head"><h2>Предложения площадок</h2></div><div class="scroll"><table><thead><tr><th>Источник</th><th>Цена</th><th>До скидки</th><th>Скидка</th><th>Наличие</th><th>Промо и условия</th><th>Наблюдение</th></tr></thead><tbody id="offers"></tbody></table></div></section>
+      <section class="panel"><div class="panel-head"><h2>Сравнение цен и акций</h2></div><div class="scroll"><table><thead><tr><th>Источник</th><th>Тип данных</th><th>Цена</th><th>До скидки</th><th>Скидка</th><th>Наличие</th><th>Промо и условия</th><th>Наблюдение</th></tr></thead><tbody id="offers"></tbody></table></div></section>
+      <section class="panel" id="bi-panel" hidden>
+        <div class="panel-head"><h2>Графики Superset</h2><div class="bi-actions"><button type="button" id="bi-refresh">Обновить графики</button><a id="bi-link" target="_blank" rel="noopener">Открыть в отдельной вкладке</a></div></div>
+        <iframe id="bi-frame" title="История и сравнение цен в Superset" loading="lazy"></iframe>
+      </section>
+      <section class="panel" id="local-chart"><div class="panel-head"><h2>История цен</h2><span id="history-note"></span></div><div id="chart"></div></section>
+      <section class="panel">
+        <details id="source-details"><summary>Статус проверки источников <span id="source-count"></span></summary>
+          <div id="source-coverage"></div>
+        </details>
+      </section>
     </section>
     <section id="audit" hidden><div class="panel" id="audit-content"></div></section>
     <section id="review" hidden><div class="panel" id="review-content"></div></section>

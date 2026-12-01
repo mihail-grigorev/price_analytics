@@ -8,7 +8,7 @@ from fastapi import FastAPI, Request
 from fastapi.responses import JSONResponse, Response
 from starlette.concurrency import run_in_threadpool
 
-from .api import dispatch
+from .api import content_policy, dispatch
 from .collect import collect, flush_outbox
 
 log = logging.getLogger(__name__)
@@ -63,7 +63,7 @@ async def route(request: Request, sku: int | None = None):
         log.exception("API request failed")
         return JSONResponse({"error": "Ошибка выполнения"}, status_code=500)
     headers = {"X-Content-Type-Options": "nosniff",
-               "Content-Security-Policy": "default-src 'self'; style-src 'self'; script-src 'self'"}
+               "Content-Security-Policy": content_policy()}
     if isinstance(data, bytes):
         return Response(data, status_code=status, media_type=media, headers=headers)
     return JSONResponse(data, status_code=status, headers=headers)

@@ -4,8 +4,8 @@ import sqlite3
 from contextlib import contextmanager
 from pathlib import Path
 
-from .domain import CATALOG, dumps, now
-from .sources import FIXTURES, RUNTIME
+from .domain import BY_SKU, CATALOG, dumps, now
+from .sources import FIXTURES, RUNTIME, TELEGRAM, TELEGRAM_SOURCES, WEB
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -79,7 +79,57 @@ def latest_and_history(db, sku):
             offer.update(sku=row["reviewed_sku"], status="accepted", match_method="operator")
         unique[offer["source"], offer["external_id"]] = offer
         history.append(offer)
-    return list(unique.values()), history
+    return [offer for offer in unique.values() if active_offer(db, offer)], history
+
+
+def active_offer(db, offer):
+    if offer["segment"] not in TELEGRAM.values():
+        return True
+    return db.execute("SELECT datetime(?) >= datetime('now', '-14 days')", (offer["observed_at"],)).fetchone()[0]
+
+
+def product_source_coverage(db, sku, current, known_sources):
+    found = {row["source"] for row in current}
+    pending = {row["source"] for row in review_queue(db) if row["sku"] == sku}
+    attempts = db.execute("""
+        SELECT s.source, s.status, r.started_at, r.requested_sku, e.code
+        FROM source_runs s JOIN runs r ON r.id=s.run_id
+        LEFT JOIN errors e ON e.id = (
+          SELECT id FROM errors WHERE run_id=s.run_id AND source=s.source ORDER BY rowid DESC LIMIT 1
+        )
+        WHERE (r.requested_sku=? OR r.requested_sku IS NULL)
+          AND s.status<>'skipped'
+        ORDER BY r.requested_sku IS NULL, r.started_at DESC, s.rowid DESC
+    """, (sku,))
+    latest = {}
+    for row in attempts:
+        if row["requested_sku"] is None and row["source"] in WEB and row["source"] not in known_sources:
+            continue
+        latest.setdefault(row["source"], row)
+    items = [
+        *((source, parts[0], "case_fixture", None) for source, parts in FIXTURES.items()),
+        *((source, parts[0], parts[2], f"https://{parts[1]}/") for source, parts in WEB.items()),
+        *((source, f"@{channel}", TELEGRAM[channel], f"https://t.me/s/{channel}")
+          for source, channel in TELEGRAM_SOURCES.items()),
+    ]
+    result = []
+    for source, label, segment, url in items:
+        attempt = latest.get(source)
+        code = attempt["code"] if attempt else None
+        state = "not_checked"
+        if source in found:
+            state = "found"
+        elif source in pending:
+            state = "review"
+        elif source in FIXTURES and FIXTURES[source][2] != BY_SKU[sku]["category"]:
+            state = "different_category"
+        elif attempt:
+            state = ("blocked" if code in {"ERR_ROBOTS", "ERR_ANTIBOT_BLOCKED"}
+                     else "unavailable" if attempt["status"] == "failed"
+                     else "no_candidate" if attempt["status"] == "no_candidate" else "no_offer")
+        result.append(dict(source=source, label=label, segment=segment, url=url, status=state,
+                           last_checked=attempt["started_at"] if attempt else None, code=code))
+    return result
 
 
 def coverage(db):

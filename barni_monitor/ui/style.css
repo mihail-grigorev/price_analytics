@@ -41,6 +41,11 @@ svg { display: block; width: 100%; min-height: 125px }
 .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px }
 .legend-key { display: inline-flex; gap: 5px; align-items: center }
 .legend-key svg { width: 12px; min-height: 0 }
+#bi-frame { width: 100%; height: 760px; border: 1px solid var(--border); border-radius: 8px; background: #fff }
+#bi-link, #offers a, #source-coverage a { color: var(--blue) }
+.bi-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 10px }
+#source-details summary { font-weight: 650; cursor: pointer; margin-bottom: 10px }
+#source-count { color: var(--muted); font-weight: 500 }
 :focus-visible { outline: 3px solid #5b86ff; outline-offset: 2px }
 @media (max-width: 720px) { .shell { width: calc(100% - 22px) } .top-inner, .heading { flex-wrap: wrap; padding: 10px 0 } .controls { grid-template-columns: 1fr 1fr } .controls > :first-child { grid-column: 1 / -1 } nav button { padding: 6px } }
 @media (max-width: 380px) { .metrics { grid-template-columns: 1fr } }

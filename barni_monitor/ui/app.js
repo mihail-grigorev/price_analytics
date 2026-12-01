@@ -3,12 +3,18 @@
 const $ = id => document.getElementById(id);
 const sourceNames = {};
 const segmentNames = {
-  case_fixture: "Витрины кейса", reference: "Ситилинк · эталон", b2c_ru: "Розница РФ",
+  all: "Все источники", market: "Розница РФ и Ситилинк", case_fixture: "Витрины кейса", reference: "Ситилинк · эталон", b2c_ru: "Розница РФ",
   crossborder_b2c: "Трансграничная розница", b2b_wholesale: "Опт",
   telegram_promo: "Telegram · промо", telegram_price_list: "Telegram · прайс-листы",
 };
 const palette = ["#315cc4", "#078459", "#ac5608", "#9841a3", "#9e3b50", "#2d788f"];
-let productData, requestIndex = 0;
+const sourceStates = {
+  found: "Есть цена", review: "Проверка конфигурации", different_category: "Другая категория витрины",
+  blocked: "Доступ ограничен", unavailable: "Сбор не удался",
+  no_candidate: "Нет ссылки на карточку", no_offer: "Подтверждённое предложение не найдено",
+  not_checked: "Ожидает проверки",
+};
+let productData, requestIndex = 0, supersetOrigin = "";
 
 function element(tag, value, className) {
   const node = document.createElement(tag);
@@ -36,6 +42,15 @@ function localDate(value) {
 
 function storeName(source) {
   return sourceNames[source] || source;
+}
+
+function sourceLink(name, url) {
+  if (!url || !url.startsWith("https://")) return name;
+  const link = element("a", name);
+  link.href = url;
+  link.target = "_blank";
+  link.rel = "noopener noreferrer";
+  return link;
 }
 
 function tableRow(values, classes = {}) {
@@ -75,44 +90,80 @@ async function selectProduct() {
   $("product-name").textContent = data.product.name;
   const segment = $("segment");
   const oldValue = segment.value;
-  const groups = [...new Set(data.history.map(offer => offer.segment))];
-  if (!groups.length) groups.push("case_fixture");
+  const groups = ["all", "market", ...new Set(data.history.map(offer => offer.segment))];
   segment.replaceChildren(...groups.map(group => new Option(segmentNames[group] || group, group)));
   if (groups.includes(oldValue)) segment.value = oldValue;
+  renderCoverage();
   renderMarket();
+}
+
+function renderCoverage() {
+  const sources = productData.sources;
+  const counts = sources.filter(item => item.status === "found").length;
+  $("source-count").textContent = " · " + counts + " с ценами / " + sources.length;
+  $("source-coverage").replaceChildren(table(["Источник", "Тип данных", "Результат", "Проверка"], sources.map(row => tableRow([
+    sourceLink(row.label, row.url), segmentNames[row.segment], sourceStates[row.status], localDate(row.last_checked),
+  ]))));
+}
+
+function filterMask(id, column, values) {
+  const filter = values.length ? `filters:!((col:${column},op:IN,val:!(${values.join(",")})))` : "";
+  return `${id}:(id:${id},extraFormData:(${filter}),filterState:(value:!(${values.join(",")})))`;
+}
+
+function renderSuperset(chosen) {
+  if (!supersetOrigin) return;
+  const base = new URL("/superset/dashboard/merliontech-cp2/", supersetOrigin);
+  const segments = chosen === "all" ? [] : chosen === "market" ? ["b2c_ru", "reference"] : [chosen];
+  const filters = [filterMask("NATIVE_FILTER-sku", "sku", [productData.product.sku]),
+                   filterMask("NATIVE_FILTER-segment", "segment", segments)];
+  base.searchParams.set("native_filters", "(" + filters.join(",") + ")");
+  $("bi-link").href = base.href;
+  base.searchParams.set("standalone", "2");
+  base.searchParams.set("show_filters", "0");
+  if ($("bi-frame").src !== base.href) $("bi-frame").src = base.href;
+  $("bi-panel").hidden = false;
+  $("local-chart").hidden = true;
 }
 
 function renderMarket() {
   const chosen = $("segment").value;
-  const offers = productData.current.filter(row => row.segment === chosen);
-  const history = productData.history.filter(row => row.segment === chosen);
-  const prices = offers.map(row => row.rub_minor).filter(value => value != null);
-  const sources = new Set(offers.map(row => row.source));
-  const discounts = offers.filter(row => row.discount_pct > 0).length;
+  const isRetail = row => ["b2c_ru", "reference"].includes(row.segment);
+  const included = row => chosen === "all" || (chosen === "market" ? isRetail(row) : row.segment === chosen);
+  const offers = productData.current.filter(included);
+  const history = productData.history.filter(included);
+  const prices = offers.filter(row => (chosen !== "all" || isRetail(row)) && row.in_stock !== false)
+    .map(row => row.rub_minor).filter(value => value != null);
+  const live = new Set(productData.current.filter(row => row.segment !== "case_fixture").map(row => row.source));
+  const discounts = offers.filter(row => row.discount_pct > 0 || row.promo).length;
   $("metrics").replaceChildren(...[
-    ["Площадок с наблюдениями", sources.size],
-    ["Минимальная цена в рублях", money(prices.length ? Math.min(...prices) : null)],
-    ["Предложений со скидкой", discounts],
+    ["Внешних источников с ценой", `${live.size} / ${productData.sources.filter(row => row.segment !== "case_fixture").length}`],
+    [chosen === "all" ? "Минимум в рознице РФ" : "Минимальная цена в рублях", money(prices.length ? Math.min(...prices) : null)],
+    ["Скидки и промо в таблице", discounts],
   ].map(([label, value]) => {
     const card = element("div", undefined, "metric");
     card.append(element("p", label), element("strong", value));
     return card;
   }));
-  offers.sort((a, b) => (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
+  const orderedSegments = ["b2c_ru", "reference", "crossborder_b2c", "telegram_promo", "telegram_price_list", "b2b_wholesale", "case_fixture"];
+  offers.sort((a, b) => orderedSegments.indexOf(a.segment) - orderedSegments.indexOf(b.segment) ||
+     (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
   $("offers").replaceChildren(...offers.map(row => tableRow([
-    storeName(row.source), money(row.price_minor, row.currency), money(row.old_price_minor, row.currency),
+    sourceLink(storeName(row.source), row.url), segmentNames[row.segment] || row.segment,
+    money(row.price_minor, row.currency), money(row.old_price_minor, row.currency),
     row.discount_pct == null ? "—" : row.discount_pct.toLocaleString("ru") + "%",
     row.in_stock === true ? "В наличии" : row.in_stock === false ? "Нет в наличии" : "Нет данных",
     row.promo || "—", localDate(row.observed_at),
-  ], {1: "money"})));
+  ], {2: "money"})));
   if (!offers.length) {
     const row = tableRow(["Наблюдений для этого товара пока нет."]);
-    row.firstChild.colSpan = 7;
+    row.firstChild.colSpan = 8;
     $("offers").append(row);
   }
   const total = history.filter(row => row.rub_minor != null).length;
   $("history-note").textContent = total + " набл. · ₽" + (chosen === "case_fixture" ? " · учебные витрины" : "");
-  renderChart(history.filter(row => row.rub_minor != null));
+  if (supersetOrigin) renderSuperset(chosen);
+  else renderChart(history.filter(row => row.rub_minor != null));
 }
 
 function renderChart(points) {
@@ -237,11 +288,17 @@ document.querySelectorAll("nav button").forEach(button => button.addEventListene
 
 $("product").addEventListener("change", safe(selectProduct));
 $("segment").addEventListener("change", renderMarket);
+$("bi-refresh").addEventListener("click", () => {
+  const frame = $("bi-frame");
+  frame.src = frame.src;
+});
 $("collect").addEventListener("click", safe(async () => {
   $("collect").disabled = true;
-  updateStatus("Сбор запущен…");
+  const sku = $("product").value;
+  updateStatus("Проверяем витрины, магазины и каналы для выбранного товара…");
   try {
-    const result = await api("/api/collect?sku=" + $("product").value, {method: "POST"});
+    const result = await api("/api/collect?sku=" + sku, {method: "POST"});
+    if ($("product").value !== sku) return;
     await selectProduct();
     const message = {ok: "Наблюдения обновлены.", partial: "Сбор частично успешен. Подробности в журнале.",
       failed: "Сбор завершился с ошибками. Подробности в журнале."}[result.status] || "Запуск зарегистрирован.";
@@ -255,6 +312,10 @@ safe(async () => {
   const [catalog, sources] = await Promise.all([api("/api/catalog"), api("/api/sources")]);
   Object.assign(sourceNames, sources.fixtures);
   Object.entries(sources.web).forEach(([id, parts]) => sourceNames[id] = parts[0]);
+  Object.keys(sources.telegram).forEach(id => sourceNames["telegram_" + id] = "@" + id);
+  supersetOrigin = sources.superset_origin;
   $("product").replaceChildren(...catalog.map(item => new Option(item.brand + " " + item.model, item.sku)));
+  const requested = new URLSearchParams(location.search).get("sku");
+  if (catalog.some(item => String(item.sku) === requested)) $("product").value = requested;
   await selectProduct();
 })();

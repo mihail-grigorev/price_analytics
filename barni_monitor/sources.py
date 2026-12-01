@@ -36,6 +36,7 @@ TELEGRAM = {
     "Inter_sh0p": "telegram_promo", "pcdatshop": "telegram_promo",
     "NoteMarket_ru": "telegram_price_list", "TexnoPrice": "telegram_price_list",
 }
+TELEGRAM_SOURCES = {f"telegram_{channel}": channel for channel in TELEGRAM}
 ROOT = Path(__file__).resolve().parents[1]
 RUNTIME = Path(os.getenv("BARNI_RUNTIME", ROOT / "runtime"))
 FIXTURE_DIR = Path(os.getenv("BARNI_FIXTURES", RUNTIME / "fixtures"))
@@ -179,14 +180,21 @@ class StructuredHTML(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.documents, self.visible = [], []
+        self.meta = {}
+        self.canonical = None
         self._tag = None
         self._structured = False
         self._script = []
 
     def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if tag == "meta" and attrs.get("property") and attrs.get("content"):
+            self.meta.setdefault(attrs["property"], attrs["content"])
+        if tag == "link" and attrs.get("rel", "").lower() == "canonical":
+            self.canonical = attrs.get("href")
         if tag in {"script", "style"}:
             self._tag = tag
-            self._structured = tag == "script" and dict(attrs).get("type") == "application/ld+json"
+            self._structured = tag == "script" and attrs.get("type") == "application/ld+json"
             self._script = []
 
     def handle_endtag(self, tag):
@@ -233,12 +241,20 @@ def structured_offers(parser, url, segment):
             seller = offer.get("seller") or {}
             seller = seller.get("name") if isinstance(seller, dict) else seller
             identity = offer.get("sku") or product.get("sku") or product.get("mpn") or url
+            currency = offer.get("priceCurrency")
+            specifications = offer.get("priceSpecification") or []
+            if isinstance(specifications, dict):
+                specifications = [specifications]
+            old_price = next((spec["price"] for spec in specifications if isinstance(spec, dict)
+                              and str(spec.get("priceType", "")).rsplit("/", 1)[-1] in {"ListPrice", "StrikethroughPrice"}
+                              and spec.get("price") is not None and spec.get("priceCurrency", currency) == currency), None)
             record = {
                 "external_id": f"{identity}|{seller}" if seller else str(identity),
                 "name": product.get("name"),
                 "brand": brand.get("name") if isinstance(brand, dict) else brand,
                 "description": product.get("description"),
-                "price": offer["price"], "currency": offer.get("priceCurrency"),
+                "price": offer["price"], "currency": currency, "old_price": old_price,
+                "promo": offer.get("description") if isinstance(offer.get("description"), str) else "",
                 "in_stock": {"InStock": True, "OutOfStock": False, "SoldOut": False}.get(availability),
                 "attributes": {key: product[key] for key in ("sku", "mpn", "color", "model", "additionalProperty") if key in product},
                 "url": url, "method": "json_ld", "segment": segment,

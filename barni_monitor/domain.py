@@ -33,6 +33,7 @@ def digest(*values):
 
 def normalized(text):
     text = unicodedata.normalize("NFKC", str(text or "")).casefold().replace("ё", "е")
+    text = re.sub(r"(?<!\d)(\d{1,2})\s*(?:гб|gb)?\s*[/+]\s*(\d{2,4})\s*(гб|gb)(?!\w)", r"\1/\2 gb", text)
     text = UNITS.sub(lambda m: f"{int(m[1]) * (1024 if m[2] in ('тб', 'tb') else 1)} gb", text)
     return " ".join(re.sub(r"[^\w/]+", " ", text).split())
 
@@ -117,7 +118,7 @@ def normalize(raw, catalog=CATALOG):
     }
     sku, status, match_method, score = match_offer(offer, catalog)
     offer.update(sku=sku, status=status, match_method=match_method, confidence=score)
-    offer["event_id"] = digest(offer["source"], offer["external_id"], offer["run_id"])
+    offer["event_id"] = digest(offer["source"], offer["external_id"], raw.get("event_run_id") or offer["run_id"])
     offer["discount_pct"] = round(100 * (old - price) / old, 2) if old else None
     fx = raw.get("fx") or {}
     rate = Decimal(1) if currency == "RUB" else Decimal(str(fx.get("rate", "0")))

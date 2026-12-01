@@ -1,20 +1,22 @@
 """Run isolates each source and exposes a stable replay ID."""
 import json
+import os
 import sqlite3
+from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from datetime import datetime, timezone
 from uuid import uuid4
 
 from .domain import BY_SKU, digest, dumps, normalize, now
-from .network import external_config, external_offers, robots
-from .sources import FIXTURES, FIXTURE_DIR, WEB, SourceError, fixture_offers
+from .network import discovery_items, external_config, external_offers, robots
+from .public_promos import public_promos
+from .sources import FIXTURES, FIXTURE_DIR, TELEGRAM_SOURCES, WEB, SourceError, fixture_offers
 from .store import connection, save_offer
 
 OUTBOX_LOCK = Lock()
 
 
 def kafka_publisher():
-    import os
     bootstrap = os.getenv("KAFKA_BOOTSTRAP")
     if not bootstrap:
         return None
@@ -62,8 +64,9 @@ def collect(sources=None, sku=None, run_id=None, scheduled=False):
     if sku is not None and sku not in BY_SKU:
         raise ValueError(f"Unknown SKU: {sku}")
     config = external_config()
-    selections = list(dict.fromkeys(sources or [*FIXTURES, *config.get("sources", {})]))
-    if set(selections) - (FIXTURES.keys() | WEB.keys()):
+    external = [*WEB, *TELEGRAM_SOURCES] if os.getenv("ENABLE_EXTERNAL_SOURCES") == "1" else config.get("sources", {})
+    selections = list(dict.fromkeys(sources or [*FIXTURES, *external]))
+    if set(selections) - (FIXTURES.keys() | WEB.keys() | TELEGRAM_SOURCES.keys()):
         raise ValueError("Unknown source")
     run_id = run_id or str(uuid4())
     producer = kafka_publisher()
@@ -80,11 +83,15 @@ def collect(sources=None, sku=None, run_id=None, scheduled=False):
         old["sources"] = [dict(row) for row in source_results(run_id)]
         return old | {"delivery": flush_outbox(producer)}
     robots.cache_clear()
-    for source in selections:
-        run_source(run_id, source, sku, config, producer, scheduled)
+    if all(source in FIXTURES for source in selections):
+        for source in selections:
+            run_source(run_id, source, sku, config, producer, scheduled)
+    else:
+        with ThreadPoolExecutor(max_workers=5) as pool:
+            list(pool.map(lambda source: run_source(run_id, source, sku, config, producer, scheduled), selections))
     with connection() as db:
         records = [dict(row) for row in source_results(run_id)]
-        okay = sum(row["status"] == "ok" for row in records)
+        okay = sum(row["status"] in {"ok", "no_offer", "no_candidate"} for row in records)
         failures = sum(row["errors"] for row in records)
         usable = sum(row["offers"] for row in records)
         status = "ok" if not failures and okay else "partial" if usable or okay else "failed"
@@ -100,6 +107,8 @@ def source_results(run_id):
 
 def run_source(run_id, source, sku, config, producer, scheduled):
     errors, offers = [], 0
+    checked = 0
+    candidate_found = False
     observed_at = now()
     segment_name = FIXTURES[source][2] if source in FIXTURES else None
     applicable = not (sku and segment_name and BY_SKU[sku]["category"] != segment_name)
@@ -122,8 +131,8 @@ def run_source(run_id, source, sku, config, producer, scheduled):
         })
 
     def record(raw):
-        nonlocal offers
-        envelope = raw | {"run_id": run_id, "source": source, "observed_at": observed_at}
+        nonlocal offers, candidate_found
+        envelope = raw | {"run_id": run_id, "source": source, "observed_at": raw.get("observed_at", observed_at)}
         try:
             offer = normalize(envelope)
         except (ValueError, ArithmeticError, TypeError) as exc:
@@ -131,6 +140,7 @@ def run_source(run_id, source, sku, config, producer, scheduled):
             return
         if sku and offer["sku"] != sku:
             return
+        candidate_found = True
         with connection() as db:
             offers += save_offer(db, offer)
             enqueue(db, producer, "prices.raw", offer["event_id"], envelope)
@@ -142,21 +152,30 @@ def run_source(run_id, source, sku, config, producer, scheduled):
                 record(raw)
         except (OSError, SourceError) as exc:
             failure(exc, f"{source}.html")
+    elif applicable and source in TELEGRAM_SOURCES:
+        try:
+            checked = 1
+            for raw in public_promos(TELEGRAM_SOURCES[source], sku):
+                record(raw)
+        except Exception as exc:
+            failure(exc, f"https://t.me/s/{TELEGRAM_SOURCES[source]}")
     elif applicable:
-        items = config.get("sources", {}).get(source, [])
-        if not items:
-            failure("No configured product URLs", code="ERR_SOURCE_CONFIG")
-        for item in items:
-            if sku and item.get("sku") not in (None, sku):
-                continue
-            try:
-                for raw in external_offers(source, item, config):
-                    record(raw)
-            except Exception as exc:
-                failure(exc, item.get("url"))
+        try:
+            for item in discovery_items(source, sku, config):
+                checked += 1
+                try:
+                    for raw in external_offers(source, item, config):
+                        record(raw)
+                except Exception as exc:
+                    failure(exc, item.get("url"))
+                    if getattr(exc, "code", None) in {"ERR_ANTIBOT_BLOCKED", "ERR_ROBOTS"}:
+                        break
+        except Exception as exc:
+            failure(exc)
 
     status = "skipped" if not applicable else (
-        "partial" if errors and offers else "failed" if errors else "ok"
+        "partial" if errors and candidate_found else "failed" if errors else
+        "ok" if candidate_found else "no_offer" if checked or source in FIXTURES else "no_candidate"
     )
     with connection() as db:
         db.executemany("""INSERT OR IGNORE INTO errors VALUES

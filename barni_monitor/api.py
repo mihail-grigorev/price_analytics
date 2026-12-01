@@ -1,17 +1,34 @@
 """Read model and manual collection facade used by both HTTP entry points."""
 import csv
 import io
+import os
 from pathlib import Path
-from urllib.parse import parse_qs
+from urllib.parse import parse_qs, urlsplit
 
 from .collect import collect
 from .domain import BY_SKU, CATALOG
+from .network import external_config, has_catalog_item
 from .sources import FIXTURES, TELEGRAM, WEB
-from .store import connection, coverage, decide, latest_and_history, review_queue
+from .store import connection, coverage, decide, latest_and_history, product_source_coverage, review_queue
 
 STATIC = Path(__file__).with_name("ui")
 ASSETS = {"/": ("index.html", "text/html"), "/app.js": ("app.js", "text/javascript"),
           "/style.css": ("style.css", "text/css")}
+
+
+def superset_origin():
+    url = os.getenv("SUPERSET_ORIGIN", "").rstrip("/")
+    origin = urlsplit(url)
+    if origin.scheme in {"http", "https"} and origin.hostname and not (
+        origin.path or origin.query or origin.fragment or origin.username or origin.password
+    ) and not any(ch.isspace() or ch in ";'\"" for ch in url):
+        return url
+    return ""
+
+
+def content_policy():
+    origin = superset_origin()
+    return "default-src 'self'; style-src 'self'; script-src 'self'; frame-src " + (origin or "'none'")
 
 
 def dispatch(method, path, query="", body=None):
@@ -29,6 +46,7 @@ def dispatch(method, path, query="", body=None):
         return 200, "", {
             "fixtures": {key: value[0] for key, value in FIXTURES.items()},
             "web": WEB, "telegram": TELEGRAM,
+            "superset_origin": superset_origin(),
         }
 
     with connection() as db:
@@ -40,7 +58,10 @@ def dispatch(method, path, query="", body=None):
             if sku not in BY_SKU:
                 return 404, "", {"error": "Товар не найден"}
             current, history = latest_and_history(db, sku)
-            return 200, "", {"product": BY_SKU[sku], "current": current, "history": history}
+            config = external_config()
+            known_sources = {source for source in WEB if has_catalog_item(source, sku, config)}
+            return 200, "", {"product": BY_SKU[sku], "current": current, "history": history,
+                             "sources": product_source_coverage(db, sku, current, known_sources)}
         if method == "GET" and path == "/api/audit":
             return 200, "", {
                 "pending_delivery": db.execute("SELECT COUNT(*) FROM outbox WHERE delivered_at IS NULL").fetchone()[0],
