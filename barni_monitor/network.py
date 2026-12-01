@@ -2,13 +2,14 @@
 import json
 import os
 import re
+import ssl
 from collections import Counter
 from decimal import Decimal
 from functools import lru_cache
 from pathlib import Path
 from urllib.error import HTTPError, URLError
-from urllib.parse import urljoin
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.parse import urljoin, urlsplit
+from urllib.request import HTTPErrorProcessor, HTTPRedirectHandler, Request, build_opener
 from urllib.robotparser import RobotFileParser
 
 from .domain import BY_SKU, amount, normalized
@@ -24,15 +25,24 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-def request(url):
+def _ssl_context():
+    ctx = ssl.create_default_context()
+    ctx.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0)
+    return ctx
+
+
+def _once(url):
+    ctx = _ssl_context()
     try:
         import httpx
     except ImportError:
-        with build_opener(NoRedirect()).open(Request(url, headers={"User-Agent": AGENT}), timeout=6) as res:
+        with build_opener(NoRedirect(), HTTPErrorProcessor()).open(
+            Request(url, headers={"User-Agent": AGENT}), timeout=10, context=ctx
+        ) as res:
             data = res.read(MAX_BYTES + 1)
             encoding = res.headers.get_content_charset() or "utf-8"
     else:
-        with httpx.stream("GET", url, headers={"User-Agent": AGENT}, timeout=6) as res:
+        with httpx.stream("GET", url, verify=ctx, headers={"User-Agent": AGENT}, timeout=10) as res:
             if res.is_redirect or res.is_error:
                 raise HTTPError(url, res.status_code, res.reason_phrase, res.headers, None)
             chunks = bytearray()
@@ -46,16 +56,71 @@ def request(url):
     return data.decode(encoding, errors="replace")
 
 
+def request(url):
+    last = None
+    for _ in range(3):
+        try:
+            return _once(url)
+        except Exception as exc:
+            if type(exc).__name__ in {"ConnectError", "ReadTimeout", "ConnectTimeout", "ReadError", "RemoteProtocolError"}:
+                last = exc
+                continue
+            raise
+    raise last
+
+
+def _robots_browser(url):
+    from playwright.sync_api import sync_playwright
+    with sync_playwright() as pw:
+        try:
+            browser = pw.chromium.launch()
+        except Exception:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+        try:
+            page = browser.new_page(user_agent=AGENT)
+            res = page.goto(url, wait_until="domcontentloaded", timeout=10_000)
+            if res is None:
+                return 200, ""
+            return res.status, page.inner_text("body")
+        finally:
+            browser.close()
+
+
 @lru_cache(maxsize=64)
 def robots(origin):
     rules = RobotFileParser()
-    try:
-        rules.parse(request(origin + "/robots.txt").splitlines())
-    except HTTPError as exc:
-        if exc.code != 404:
-            raise SourceError("ERR_ROBOTS", f"robots.txt HTTP {exc.code}") from exc
-        rules.parse([])
-    return rules
+    host = urlsplit(origin).hostname or ""
+    target = origin + "/robots.txt"
+    for _ in range(3):
+        try:
+            rules.parse(request(target).splitlines())
+            return rules
+        except HTTPError as exc:
+            dest = exc.headers.get("Location") if exc.headers else None
+            if exc.code in (301, 302, 303, 307, 308) and dest:
+                next_url = urljoin(target, dest)
+                check_url(next_url, host)
+                target = next_url
+                continue
+            if exc.code != 404:
+                raise SourceError("ERR_ROBOTS", f"robots.txt HTTP {exc.code}") from exc
+            rules.parse([])
+            return rules
+        except Exception as exc:
+            if type(exc).__name__ in {"ConnectError", "ReadError", "RemoteProtocolError"}:
+                try:
+                    code, body = _robots_browser(target)
+                except Exception:
+                    raise exc
+                if code == 404:
+                    rules.parse([])
+                    return rules
+                if code >= 400:
+                    raise SourceError("ERR_ROBOTS", f"robots.txt HTTP {code}") from exc
+                rules.parse(body.splitlines())
+                return rules
+            raise
+    raise SourceError("ERR_ROBOTS", "robots.txt redirect limit exceeded")
 
 
 def allowed(url, host):
@@ -84,25 +149,29 @@ def rendered(url, host, wait_selector=None):
     from playwright.sync_api import sync_playwright
     allowed(url, host)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch()
         try:
-            page = browser.new_page(user_agent=AGENT)
+            browser = pw.chromium.launch()
+        except Exception:
+            browser = pw.chromium.launch(channel="chrome", headless=True)
+        try:
+            page = browser.new_page(user_agent=AGENT, locale="ru-RU")
 
             def route(request_route):
-                address = request_route.request.url
-                try:
-                    allowed(address, host)
-                except (SourceError, ValueError, OSError):
+                req = request_route.request
+                if req.resource_type in {"image", "font", "media"}:
                     request_route.abort()
-                else:
-                    if request_route.request.resource_type in {"image", "font", "media"}:
+                    return
+                if req.resource_type == "document":
+                    try:
+                        allowed(req.url, host)
+                    except (SourceError, ValueError, OSError):
                         request_route.abort()
-                    else:
-                        request_route.continue_()
+                        return
+                request_route.continue_()
 
             page.route("**/*", route)
             response = page.goto(url, wait_until="domcontentloaded", timeout=15_000)
-            if response is not None and response.status in (403, 429):
+            if response is not None and response.status in (401, 403, 429, 498):
                 raise SourceError("ERR_ANTIBOT_BLOCKED", f"HTTP {response.status}")
             selector = wait_selector or "script[type='application/ld+json']"
             try:
@@ -320,10 +389,32 @@ def biggeek_price_details(html, offer):
         offer["promo"] = offer.get("promo") or "Trade-in"
 
 
+def holodilnik_details(html, offer):
+    """Extract Holodilnik.ru strike-through old price, promo badge, and stock flag."""
+    if '"price_old":"0"' not in html:
+        match = re.search(r'"price_old"\s*:\s*"(\d+(?:[.,]\d+)?)"', html)
+        if match and has_price(match[1]) and amount(match[1]) > amount(offer["price"]):
+            offer["old_price"] = match[1]
+    promo_match = re.search(r'"tages"\s*:\s*\[([^\]]+)\]', html)
+    if promo_match and not offer.get("promo"):
+        try:
+            tags = json.loads(f"[{promo_match[1]}]")
+            if tags:
+                offer["promo"] = str(tags[0])
+        except ValueError:
+            pass
+    if offer.get("in_stock") is None:
+        if "Нет в наличии" in html:
+            offer["in_stock"] = False
+        elif '"quantity":"1"' in html or "В наличии" in html:
+            offer["in_stock"] = True
+
+
 def storefront_offer(html, url, source, segment):
     """Read specific primary product blocks on stores without usable JSON-LD."""
     from bs4 import BeautifulSoup
     soup = BeautifulSoup(html, "html.parser")
+    previous, in_stock, external_id, brand = None, None, url, None
     if source == "market777":
         scope = soup.select_one(".item_main_info .main_item_wrapper .prices_block")
         title = soup.select_one("h1#pagetitle")
@@ -340,6 +431,50 @@ def storefront_offer(html, url, source, segment):
         old_node = scope.select_one(".price_group.OLD .price_value")
         previous = old_node.get_text(" ", strip=True) if old_node else None
         price = current[0]["content"]
+        name = title.get_text(" ", strip=True)
+    elif source == "beeline":
+        title_node = soup.select_one('p[class*="text_variant_display-medium"]')
+        meta_desc = soup.select_one('meta[name="description"]')
+        desc_text = meta_desc.get("content", "") if meta_desc else ""
+        name = title_node.get_text(" ", strip=True) if title_node else None
+        price = None
+        for node in soup.select('p[class*="text_variant_display-medium"]'):
+            m = re.search(r"([0-9][0-9\s\u00a0]*)\s*₽", node.get_text(" ", strip=True))
+            if m:
+                price = m[1].strip()
+                break
+        if not name or not price:
+            desc_match = re.search(r"купить\s+(.+?):\s*цена\s+([0-9][0-9\s]*)\s*руб", desc_text, re.I)
+            if not desc_match:
+                return None
+            name = name or desc_match[1].strip()
+            price = price or desc_match[2].strip()
+        art = re.search(r'\\"article\\"\s*:\s*\\"([^"\\]+)\\"', html)
+        if art:
+            external_id = art[1]
+        brand_m = re.search(r'\\"brand\\"\s*:\s*\\"([^"\\]+)\\"', html)
+        if brand_m:
+            brand = brand_m[1]
+        in_stock = True if re.search(r"В наличии|Купить|В корзину", html, re.I) else None
+    elif source == "eldorado":
+        title_tag = soup.find("title")
+        raw_title = title_tag.get_text(" ", strip=True) if title_tag else ""
+        name = re.sub(r"\s*[—-]\s*Эльдорадо.*$", "", raw_title).strip()
+        price_node = soup.select_one('[class*="_priceMain_"]')
+        old_node = soup.select_one('[class*="_priceOld_"]')
+        if not name or price_node is None:
+            return None
+        m_price = re.search(r"([0-9][0-9\s\u00a0]*)", price_node.get_text(" ", strip=True))
+        if not m_price:
+            return None
+        price = m_price[1].strip()
+        if old_node is not None:
+            m_old = re.search(r"([0-9][0-9\s\u00a0]*)", old_node.get_text(" ", strip=True))
+            previous = m_old[1].strip() if m_old else None
+        if '"isOutOfStock":false' in html or '\\"isOutOfStock\\":false' in html:
+            in_stock = True
+        elif '"isOutOfStock":true' in html or '\\"isOutOfStock\\":true' in html:
+            in_stock = False
     else:
         scope = soup.select_one("article.content-page-product")
         if scope is None:
@@ -352,14 +487,17 @@ def storefront_offer(html, url, source, segment):
         price_match = re.fullmatch(r"([0-9][0-9\s]*(?:[.,][0-9]{1,2})?)\s*руб\.", price_text)
         if not price_match:
             return None
-        price, previous, in_stock = price_match[1], None, None
+        price, name = price_match[1], title.get_text(" ", strip=True)
     if not has_price(price):
         return None
     old_price = previous if has_price(previous) and amount(previous) > amount(price) else None
-    return {
-        "external_id": url, "name": title.get_text(" ", strip=True), "price": price, "old_price": old_price,
+    row = {
+        "external_id": external_id, "name": name, "price": price, "old_price": old_price,
         "currency": "RUB", "in_stock": in_stock, "method": "storefront_css", "segment": segment, "url": url,
     }
+    if brand:
+        row["brand"] = brand
+    return row
 
 
 def biggeek_sim_variant(html, offer):
@@ -409,21 +547,32 @@ def case_iphone_details(html, source, offer, attributes):
     attributes["sim_variant"] = "nano-SIM + eSIM"
 
 
-def external_offers(source, item, config):
-    host, segment = WEB[source][1:3]
-    url = item["url"]
+def _fetch_html(url, host):
     try:
         from tenacity import Retrying, retry_if_exception, stop_after_attempt, wait_exponential
     except ImportError:
-        html = read_url(url, host)
-    else:
-        retryable = lambda exc: isinstance(exc, (TimeoutError, URLError)) and (
-            not isinstance(exc, HTTPError) or exc.code >= 500
-        ) or type(exc).__name__ in {"ConnectError", "ReadTimeout", "ConnectTimeout"}
-        html = Retrying(stop=stop_after_attempt(2), wait=wait_exponential(min=1, max=2),
+        return read_url(url, host)
+    retryable = lambda exc: isinstance(exc, (TimeoutError, URLError)) and (
+        not isinstance(exc, HTTPError) or exc.code >= 500
+    ) or type(exc).__name__ in {"ConnectError", "ReadTimeout", "ConnectTimeout", "ReadError", "RemoteProtocolError"}
+    try:
+        return Retrying(stop=stop_after_attempt(3), wait=wait_exponential(min=0.4, max=1.5),
                         retry=retry_if_exception(retryable), reraise=True)(read_url, url, host)
+    except Exception as exc:
+        if type(exc).__name__ in {"ConnectError", "ReadError", "RemoteProtocolError"}:
+            try:
+                return rendered(url, host)
+            except ImportError:
+                pass
+        raise
+
+
+def external_offers(source, item, config):
+    host, segment = WEB[source][1:3]
+    url = item["url"]
+    html = _fetch_html(url, host)
     parser, offers = web_offers(html, url, host, segment)
-    if source in {"market777", "kotofoto"}:
+    if source in {"market777", "kotofoto", "beeline", "eldorado"}:
         fallback = storefront_offer(html, url, source, segment)
         if fallback and not offers:
             offers.append(fallback)
@@ -434,12 +583,16 @@ def external_offers(source, item, config):
                 offer["old_price"] = fallback["old_price"]
     if not offers and item.get("css"):
         offers = [row for row in css_offers(html, url, segment, item["css"]) if row["price"] and row["name"]]
-    if not offers and re.search(r"\bcaptcha\b|подтвердите, что вы не робот", " ".join(parser.visible), re.I):
+    if not offers and re.search(r"\bcaptcha\b|подтвердите, что вы не робот|запросы.*похожи на.*автоматические", " ".join(parser.visible), re.I):
         raise SourceError("ERR_ANTIBOT_BLOCKED", "Challenge page")
-    if not offers and item.get("render"):
-        wait_selector = (item.get("css") or {}).get("card")
+    if not offers and (item.get("render") or source == "eldorado"):
+        wait_selector = (item.get("css") or {}).get("card") or ('[class*="_priceMain_"]' if source == "eldorado" else None)
         html = rendered(url, host, wait_selector=wait_selector)
         parser, offers = web_offers(html, url, host, segment)
+        if source in {"market777", "kotofoto", "beeline", "eldorado"} and not offers:
+            fallback = storefront_offer(html, url, source, segment)
+            if fallback:
+                offers.append(fallback)
         if not offers and item.get("css"):
             offers = [row for row in css_offers(html, url, segment, item["css"]) if row["price"] and row["name"]]
     if not offers and item.get("ollama"):
@@ -451,6 +604,15 @@ def external_offers(source, item, config):
         if counts[offer["external_id"]] > 1:
             raise SourceError("ERR_AMBIGUOUS_OFFER", "Multiple offers share the same identity")
         attributes = dict(offer.get("attributes") or {})
+        for prop in attributes.get("additionalProperty") or []:
+            if not isinstance(prop, dict):
+                continue
+            pname = str(prop.get("name") or "")
+            pval = str(prop.get("value") or "").strip()
+            if "ssd" in pname.lower() and "гб" in pname.lower() and pval.isdigit():
+                attributes.setdefault("ssd", f"{pval} GB")
+            elif ("оперативной памяти" in pname.lower() or "ram" in pname.lower()) and "гб" in pname.lower() and pval.isdigit():
+                attributes.setdefault("ram", f"{pval} GB")
         iphone = item.get("sku") == 4 or re.search(r"\biphone 18 pro\b", normalized(offer.get("name")))
         if iphone:
             case_iphone_details(html, source, offer, attributes)
@@ -458,9 +620,15 @@ def external_offers(source, item, config):
             attributes["source_brand"] = offer["brand"]
             offer["brand"] = "A4TECH"
         if (str(attributes.get("color", "")).casefold() == "black"
-                or not attributes.get("color") and re.search(r"\bblack\b", offer["name"] or "", re.I)):
+                or not attributes.get("color") and re.search(
+                    r"\bblack\b", f'{offer.get("name") or ""} {offer.get("description") or ""}', re.I
+                )):
             attributes["color"] = "чёрный"
+        if re.search(r"\biron\s+gr[ae]y\b", offer["name"] or "", re.I):
+            attributes["color"] = f'{attributes.get("color", "")} графит'.strip()
         offer["attributes"] = attributes
         if source == "biggeek" and len(offers) == 1 and not iphone:
             biggeek_price_details(html, offer)
+        elif source == "holodilnik" and len(offers) == 1:
+            holodilnik_details(html, offer)
         yield offer | {"fx": config.get("fx", {}).get(str(offer.get("currency", "")).upper(), {})}

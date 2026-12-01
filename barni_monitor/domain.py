@@ -71,9 +71,9 @@ def match_offer(offer, catalog=CATALOG):
         offer["name"], fields.get("model"), fields.get("mpn"), fields.get("sku"),
     )))
     attributes = normalized(" ".join(str(part or "") for part in (
-        offer["name"], fields.get("color"), fields.get("colorName"), fields.get("capacity"),
-        fields.get("config"), fields.get("memoryShort"), fields.get("cpu"), fields.get("ram"),
-        fields.get("ssd"), json.dumps(fields.get("additionalProperty"), ensure_ascii=False),
+        offer["name"], offer.get("description"), fields.get("color"), fields.get("colorName"),
+        fields.get("capacity"), fields.get("config"), fields.get("memoryShort"), fields.get("cpu"),
+        fields.get("ram"), fields.get("ssd"), json.dumps(fields.get("additionalProperty"), ensure_ascii=False),
     )))
     candidates = []
     for product in catalog:
@@ -85,7 +85,13 @@ def match_offer(offer, catalog=CATALOG):
         if any(contains(normalized(bad), identity) for bad in product.get("forbidden", ())):
             continue
         model = normalized(product["model"])
-        if contains(model, identity):
+        model_parts = model.split()
+        split_model_match = (
+            len(model_parts) == 2
+            and all(any(ch.isdigit() for ch in part) for part in model_parts)
+            and all(contains(part, identity) for part in model_parts)
+        )
+        if contains(model, identity) or split_model_match:
             if guards_match(product, attributes):
                 return product["sku"], "auto", "model_and_attributes", 1.0
             candidates.append((0.79, product["sku"], "missing_or_conflicting_attributes"))

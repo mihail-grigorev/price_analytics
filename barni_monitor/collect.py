@@ -64,7 +64,17 @@ def collect(sources=None, sku=None, run_id=None, scheduled=False):
     if sku is not None and sku not in BY_SKU:
         raise ValueError(f"Unknown SKU: {sku}")
     config = external_config()
-    external = [*WEB, *TELEGRAM_SOURCES] if os.getenv("ENABLE_EXTERNAL_SOURCES") == "1" else config.get("sources", {})
+    if os.getenv("ENABLE_EXTERNAL_SOURCES") == "0":
+        external = config.get("sources", {})
+    elif os.getenv("ENABLE_EXTERNAL_SOURCES") == "all":
+        external = [*WEB, *TELEGRAM_SOURCES]
+    else:
+        from .network import PUBLIC_CATALOG
+        configured = list(dict.fromkeys([*PUBLIC_CATALOG, *config.get("sources", {})]))
+        if os.getenv("BRAVE_SEARCH_API_KEY"):
+            external = [*WEB, *TELEGRAM_SOURCES]
+        else:
+            external = configured or [*WEB, *TELEGRAM_SOURCES]
     selections = list(dict.fromkeys(sources or [*FIXTURES, *external]))
     if set(selections) - (FIXTURES.keys() | WEB.keys() | TELEGRAM_SOURCES.keys()):
         raise ValueError("Unknown source")

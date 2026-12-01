@@ -1,10 +1,22 @@
 {
   "regard": {
+    "1": [
+      "https://www.regard.ru/product/1057492/noutbuk-asus-e1504ta-vivobook-go-15-mixed-black-bq403"
+    ],
+    "2": [
+      "https://www.regard.ru/product/782860/noutbuk-huawei-matebook-d-16-2024-mclg-x-space-gray-53014hyk"
+    ],
+    "3": [
+      "https://www.regard.ru/product/1059671/noutbuk-acer-aspire-go-14-ag14-i71m-53gm"
+    ],
     "4": [
       "https://www.regard.ru/product/1058765/smartfon-apple-iphone-18-pro-1tb-burgundy-sim-esim-bez-rustore"
     ],
     "5": [
       "https://www.regard.ru/product/776946/smartfon-samsung-galaxy-s26-ultra-12-256gb-black-sm-s948b-ds"
+    ],
+    "6": [
+      "https://www.regard.ru/product/776583/smartfon-tecno-camon-50-12-256gb-malachite-green"
     ],
     "7": [
       "https://www.regard.ru/product/470394/vnesnii-zestkii-disk-1tb-toshiba-canvio-basics-black-hdtb510ek3aa"
@@ -15,42 +27,11 @@
     "9": [
       "https://www.regard.ru/product/75913/mys-logitech-m240-silent-black-910-007078-7119-7122-7185"
     ],
+    "10": [
+      "https://www.regard.ru/product/242672/mys-genius-nx-9000bt-v2-iron-grey"
+    ],
     "14": [
       "https://www.regard.ru/product/678663/klaviatura-bloody-s98-naraka-blms-plus-black-red"
-    ]
-  },
-  "citilink": {
-    "4": [
-      "https://www.citilink.ru/product/smartfon-apple-iphone-18-pro-a3714-1tb-burgundi-3g-4g-6-3-ios-26-802-1-2226638/"
-    ],
-    "5": [
-      "https://www.citilink.ru/product/smartfon-samsung-galaxy-s26-ultra-sm-s948b-256gb-12gb-chernyi-3g-4g-6-2161863/"
-    ],
-    "6": [
-      "https://www.citilink.ru/product/smartfon-tecno-camon-50-256gb-12gb-chernyi-3g-4g-6-78-1080x2436-and15-2161286/"
-    ],
-    "7": [
-      "https://www.citilink.ru/product/vneshnii-disk-hdd-toshiba-canvio-basics-hdtb510ek3aa-1tb-chernyi-1915499/"
-    ],
-    "9": [
-      "https://www.citilink.ru/product/mysh-logitech-m240-silent-grafitovyi-opticheskaya-4000dpi-silent-bespr-2014854/"
-    ],
-    "11": [
-      "https://www.citilink.ru/product/mysh-hyperx-pulsefire-fuse-chernyi-optich-12000dpi-besprov-bt-usb-6but-2113300/"
-    ],
-    "12": [
-      "https://www.citilink.ru/product/klaviatura-nuphy-air75-tw1-f-mehanicheskaya-chernyi-seryi-usb-besprovo-1896286/"
-    ],
-    "14": [
-      "https://www.citilink.ru/product/klaviatura-a4tech-bloody-s98-naraka-blms-plus-mehanicheskaya-chernyi-k-1998352/"
-    ]
-  },
-  "nix": {
-    "7": [
-      "https://orel.nix.ru/price.html?section=external_portable_hdd_all"
-    ],
-    "8": [
-      "https://belgorod.nix.ru/price.html?section=external_portable_hdd_seagate"
     ]
   },
   "biggeek": {
@@ -61,68 +42,74 @@
       "https://biggeek.ru/products/smartfon-samsung-galaxy-s26-ultra-12-gb-256-gb-cernyj-black-snapdragon"
     ]
   },
-  "restore": {
+  "holodilnik": {
     "5": [
-      "https://re-store.ru/catalog/SM-S948B12256BLK2E1S/"
-    ]
-  },
-  "dns": {
-    "6": [
-      "https://www.dns-shop.ru/product/ce11bf31fd68d9cb/678-smartfon-tecno-camon-50-256-gb-cernyj/"
+      "https://www.holodilnik.ru/digital_tech/smartphones/samsung/galaxy_s26_ultra_12_256gb_black_global/"
     ],
     "8": [
-      "https://www.dns-shop.ru/product/98991cfbf619ed20/5-tb-vnesnij-hdd-seagate-expansion-stkm5000400/"
+      "https://www.holodilnik.ru/komputernaya_tehnika/hdd/seagate/stkm5000400/"
+    ],
+    "10": [
+      "https://www.holodilnik.ru/komputernaya_tehnika/mouse_keyboards/genius/nx_9000bt_v2_li_iron_gray/"
     ]
   },
-  "mvideo": {
+  "lifebook": {
+    "3": [
+      "https://lifebook-shop.ru/catalog/notebooks/acer/nx_w25cd_001/"
+    ],
+    "7": [
+      "https://lifebook-shop.ru/catalog/accessories/external-drives/hdtb510ek3aa/"
+    ],
+    "9": [
+      "https://lifebook-shop.ru/catalog/accessories/klaviatury-mishi-manipulyatory/mice/910_007119/"
+    ]
+  },
+  "softmagazin": {
+    "2": [
+      "https://www.softmagazin.ru/huawei/53014hyk/"
+    ],
+    "8": [
+      "https://www.softmagazin.ru/seagate/stkm5000400/"
+    ]
+  },
+  "kotofoto": {
+    "5": [
+      "https://kotofoto.ru/shop/uid_729673_smartfon_samsung_galaxy_s26_ultra_12_256gb_sm_s948blbbcau_blue.html"
+    ],
+    "7": [
+      "https://kotofoto.ru/shop/uid_633547_vneshniy_zhestkiy_disk_toshiba_canvio_basics_1tb_black_hdtb510ek3aa.html"
+    ]
+  },
+  "tecnostore": {
     "6": [
-      "https://www.mvideo.ru/products/400742493"
+      "https://tecnostore.ru/item/smartfon-tecno-camon-50-12-256-gb-chernyi/"
+    ]
+  },
+  "beeline": {
+    "5": [
+      "https://moskva.beeline.ru/shop/details/smartfon-samsung-galaxy-s26-ultra-12256-gb-sm-s948bzkimda-chrnyi/"
+    ],
+    "6": [
+      "https://moskva.beeline.ru/shop/details/smartfon-tecno-camon-50-12256-gb-chrnyi/"
+    ]
+  },
+  "coxo": {
+    "7": [
+      "https://b2b.coxo.ru/product/1915499/"
+    ],
+    "8": [
+      "https://b2b.coxo.ru/product/83499/"
+    ],
+    "9": [
+      "https://www.coxo.ru/catalog/myshi/besprovodnaya_mysh_logitech_m240_silent_bluetooth_4000_dpi_besshumnaya_chernaya/"
+    ],
+    "11": [
+      "https://www.coxo.ru/catalog/igrovye_myshi/besprovodnaya_igrovaya_mysh_hyperx_pulsefire_fuse_bluetooth_radiokanal_12000_dpi_chernaya_a1ky6/"
     ]
   },
   "eldorado": {
     "7": [
       "https://www.eldorado.ru/products/50174819"
     ]
-  },
-  "yandex_market": {
-    "6": [
-      "https://market.yandex.ru/card/smartfon-tecno-camon-50-256gb-12gb-chernyy-sim/5278386813"
-    ],
-    "7": [
-      "https://market.yandex.ru/card/canvio-basics/4849631837"
-    ],
-    "8": [
-      "https://market.yandex.ru/card/vneshniy-zhestkiy-disk-seagate-expansion-stkm5000400/102347368011"
-    ]
-  },
-  "ozon": {
-    "1": [
-      "https://www.ozon.ru/product/asus-e1504ta-bq403-noutbuk-15-60-intel-n150-ram-8-gb-ssd-256-gb-intel-graphics-bez-sistemy-90nb1541-5929731924/"
-    ],
-    "4": [
-      "https://www.ozon.ru/product/apple-smartfon-iphone-18-pro-eu-12-1-tb-nano-sim-esim-bordovyy-5753579148/"
-    ],
-    "7": [
-      "https://www.ozon.ru/product/toshiba-1-tb-vneshniy-zhestkiy-disk-hdtb510ek3aa-plastik-chernyy-1759357569/"
-    ],
-    "14": [
-      "https://www.ozon.ru/product/klaviatura-mehanicheskaya-igrovaya-a4tech-bloody-s98-naraka-blms-plus-usb-s-podsvetkoy-rgb-krasnyy-belyy-chernyy-1579327603/"
-    ]
-  },
-  "lifebook": {
-    "3": ["https://lifebook-shop.ru/catalog/notebooks/acer/nx_w25cd_001/"],
-    "7": ["https://lifebook-shop.ru/catalog/accessories/external-drives/hdtb510ek3aa/"]
-  },
-  "market777": {
-    "3": ["https://www.market777.ru/product/noutbuk-acer-aspire-go-ag14-i71m-53gm-14-wuxga-ips-ultra5-125h-16gb-lpddr5x-512gb-rj-45-arc-noos/"]
-  },
-  "softmagazin": {
-    "8": ["https://www.softmagazin.ru/seagate/stkm5000400/"]
-  },
-  "infotech": {
-    "7": ["https://i-teh.com/catalog/zhestkie_diski/vneshniy_zhestkiy_disk_toshiba_canvio_basics_hdtb510ek3aa_1tb_2_5/"]
-  },
-  "kotofoto": {
-    "7": ["https://kotofoto.ru/moskva/shop/uid_633547_vneshniy_zhestkiy_disk_toshiba_canvio_basics_1tb_black_hdtb510ek3aa.html"]
   }
 }

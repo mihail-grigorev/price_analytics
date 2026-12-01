@@ -37,6 +37,11 @@ SUPPLEMENTAL = {
     "softmagazin": ("СофтМагазин", "softmagazin.ru", "b2c_ru", 24),
     "infotech": ("Инфотех", "i-teh.com", "b2c_ru", 24),
     "kotofoto": ("КотоФото", "kotofoto.ru", "b2c_ru", 24),
+    "holodilnik": ("Холодильник.ру", "holodilnik.ru", "b2c_ru", 12),
+    "tecnostore": ("TecnoStore", "tecnostore.ru", "b2c_ru", 12),
+    "beeline": ("Билайн", "beeline.ru", "b2c_ru", 12),
+    "coxo": ("COXO", "coxo.ru", "b2c_ru", 12),
+    "enter_office": ("Enter-Office", "enter-office.ru", "b2c_ru", 12),
 }
 WEB.update(SUPPLEMENTAL)
 TELEGRAM = {
