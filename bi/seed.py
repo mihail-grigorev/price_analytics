@@ -4,11 +4,6 @@ import os
 from urllib.parse import quote
 
 from superset.app import create_app
-from superset.connectors.sqla.models import SqlaTable
-from superset.extensions import db
-from superset.models.core import Database
-from superset.models.dashboard import Dashboard
-from superset.models.slice import Slice
 
 SLUG = "merliontech-cp2"
 TABLE_COLUMNS = ["sku", "source", "name", "price", "currency", "old_price",
@@ -61,6 +56,12 @@ def filter_config(column, title, datasets, default):
 
 
 with create_app().app_context():
+    from superset.connectors.sqla.models import SqlaTable
+    from superset.extensions import db
+    from superset.models.core import Database
+    from superset.models.dashboard import Dashboard
+    from superset.models.slice import Slice
+
     conn = db.session.query(Database).filter_by(database_name="MerlionTech ClickHouse").one_or_none()
     if conn is None:
         conn = Database(database_name="MerlionTech ClickHouse")
@@ -82,7 +83,7 @@ with create_app().app_context():
     metric = {"expressionType": "SQL", "sqlExpression": "AVG(price_rub)", "label": "Цена, ₽",
               "optionName": "avg_price_rub", "hasCustomLabel": True}
     history_chart = chart("История цены, ₽", "echarts_timeseries_line", history, {
-        "x_axis": "observed_at", "time_grain_sqla": "PT1S",
+        "x_axis": "observed_at", "time_grain_sqla": None,
         "metrics": [metric], "groupby": ["offer"], "show_legend": True,
     })
     current_chart = chart("Текущие цены, скидки и наличие", "table", current, {

@@ -55,10 +55,11 @@ def connection(path=None):
 
 
 def save_offer(db, offer):
-    db.execute("""INSERT OR IGNORE INTO history
+    result = db.execute("""INSERT OR IGNORE INTO history
         (event_id, run_id, sku, source, external_id, observed_at, status, document)
         VALUES (:event_id, :run_id, :sku, :source, :external_id, :observed_at, :status, :document)""",
         offer | {"document": dumps(offer)})
+    return result.rowcount
 
 
 def latest_and_history(db, sku):

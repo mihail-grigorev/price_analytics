@@ -1,5 +1,7 @@
 """Run isolates each source and exposes a stable replay ID."""
+import json
 import sqlite3
+from threading import Lock
 from datetime import datetime, timezone
 from uuid import uuid4
 
@@ -7,6 +9,8 @@ from .domain import BY_SKU, digest, dumps, normalize, now
 from .network import external_config, external_offers, robots
 from .sources import FIXTURES, FIXTURE_DIR, WEB, SourceError, fixture_offers
 from .store import connection, save_offer
+
+OUTBOX_LOCK = Lock()
 
 
 def kafka_publisher():
@@ -35,23 +39,23 @@ def enqueue(db, producer, topic, key, record):
 
 
 def flush_outbox(producer=None):
-    import json
     if producer is None:
         producer = kafka_publisher()
     if producer is None:
         return "disabled"
-    with connection() as db:
-        rows = db.execute("""SELECT * FROM outbox WHERE delivered_at IS NULL
-            ORDER BY queued_at, rowid LIMIT 1000""").fetchall()
-    for row in rows:
-        try:
-            publish(producer, row["topic"], row["event_key"], json.loads(row["document"]))
-        except RuntimeError:
-            return "pending"
+    with OUTBOX_LOCK:
         with connection() as db:
-            db.execute("UPDATE outbox SET delivered_at=? WHERE topic=? AND event_key=?",
-                       (now(), row["topic"], row["event_key"]))
-    return "pending" if len(rows) == 1000 else "delivered"
+            rows = db.execute("""SELECT * FROM outbox WHERE delivered_at IS NULL
+                ORDER BY queued_at, rowid LIMIT 1000""").fetchall()
+        for row in rows:
+            try:
+                publish(producer, row["topic"], row["event_key"], json.loads(row["document"]))
+            except RuntimeError:
+                return "pending"
+            with connection() as db:
+                db.execute("UPDATE outbox SET delivered_at=? WHERE topic=? AND event_key=?",
+                           (now(), row["topic"], row["event_key"]))
+        return "pending" if len(rows) == 1000 else "delivered"
 
 
 def collect(sources=None, sku=None, run_id=None, scheduled=False):
@@ -128,9 +132,8 @@ def run_source(run_id, source, sku, config, producer, scheduled):
         if sku and offer["sku"] != sku:
             return
         with connection() as db:
-            save_offer(db, offer)
+            offers += save_offer(db, offer)
             enqueue(db, producer, "prices.raw", offer["event_id"], envelope)
-        offers += 1
 
     if applicable and source in FIXTURES:
         try:

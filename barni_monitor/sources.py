@@ -139,8 +139,16 @@ def fixture_offers(source, html):
         entries = Literal(html, match.end()).read()
     except ValueError as exc:
         raise SourceError("ERR_DATA_NOT_FOUND", f"Unsupported catalog literal: {exc}") from exc
+    if not entries:
+        raise SourceError("ERR_DATA_NOT_FOUND", "Catalog has no cards")
     for item in entries:
+        if not isinstance(item, dict):
+            yield {"url": f"{source}.html"}
+            continue
         promo = item.get("promotion") or item.get("promo") or {}
+        promo = promo if isinstance(promo, dict) else {}
+        promo_items = promo.get("items")
+        deal_items = item.get("dealItems")
         regular = item.get("regularPrice")
         fields = (
             "model", "category", "type", "capacity", "interface", "color", "colorName",
@@ -159,7 +167,8 @@ def fixture_offers(source, html):
             "promo": " — ".join(dict.fromkeys(str(part) for part in (
                 promo.get("title"), promo.get("description"), promo.get("promoCode"),
                 item.get("dealName"), item.get("offerText"), item.get("promoName"),
-                item.get("promoPerk"), *promo.get("items", []), *item.get("dealItems", []),
+                item.get("promoPerk"), *(promo_items if isinstance(promo_items, list) else []),
+                *(deal_items if isinstance(deal_items, list) else []),
             ) if part)),
             "attributes": {field: item[field] for field in fields if field in item},
             "url": f"{source}.html", "method": "embedded_catalog", "segment": "case_fixture",

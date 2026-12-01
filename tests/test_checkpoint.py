@@ -1,5 +1,4 @@
 from collections import Counter
-import json
 import os
 from pathlib import Path
 import tempfile
@@ -10,6 +9,7 @@ from barni_monitor import collect as jobs, sources, store
 from barni_monitor.api import dispatch
 from barni_monitor.domain import amount, match_offer
 from barni_monitor.sources import FIXTURES, SourceError, StructuredHTML, check_url, structured_offers
+from barni_monitor.stream import price_alert
 
 FIXTURE_DIR = sources.FIXTURE_DIR
 
@@ -47,6 +47,32 @@ class DomainTest(unittest.TestCase):
         for url in ("http://nix.ru", "https://nix.ru.example.org/item", "https://username@nix.ru"):
             with self.subTest(url=url), self.assertRaises(SourceError):
                 check_url(url, "nix.ru")
+
+    def test_product_page_ignores_recommendations(self):
+        parser = StructuredHTML()
+        parser.feed("""<script type="application/ld+json">
+          {"@type": "Product", "name": "Target", "offers":
+           {"url": "https://www.regard.ru/target/", "price": "2500", "priceCurrency": "RUB"},
+           "isRelatedTo": {"@type": "Product", "name": "Recommendation", "offers":
+           {"url": "https://www.regard.ru/related", "price": "1999", "priceCurrency": "RUB"}}}
+          </script>""")
+        rows = list(structured_offers(parser, "https://www.regard.ru/target", "b2c_ru"))
+        self.assertEqual([row["name"] for row in rows], ["Target"])
+
+    def test_alert_threshold_and_repeated_message(self):
+        import sqlite3
+        db = sqlite3.connect(":memory:")
+        self.addCleanup(db.close)
+        db.execute("""CREATE TABLE price_state (
+            source TEXT, external_id TEXT, sku INT, currency TEXT, observed_at TEXT, price INT,
+            PRIMARY KEY(source, external_id, sku, currency))""")
+        base = {"source": "store", "external_id": "id", "sku": 1, "currency": "RUB",
+                "status": "auto", "segment": "b2c_ru", "in_stock": True}
+        self.assertIsNone(price_alert(db, base | {"observed_at": "1", "price_minor": 10000}))
+        self.assertIsNone(price_alert(db, base | {"observed_at": "2", "price_minor": 9500}))
+        next_offer = base | {"observed_at": "3", "price_minor": 8999, "event_id": "third"}
+        self.assertEqual(price_alert(db, next_offer)["previous_minor"], 9500)
+        self.assertIsNone(price_alert(db, next_offer))
 
     def test_unavailable_source_does_not_stop_next_source(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)), \

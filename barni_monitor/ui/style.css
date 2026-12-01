@@ -39,6 +39,8 @@ td.money { white-space: nowrap; font-weight: 700 }
 svg { display: block; width: 100%; min-height: 125px }
 .empty { color: var(--muted); padding: 12px 0; font-size: 14px }
 .legend { display: flex; flex-wrap: wrap; gap: 12px; color: var(--muted); font-size: 12px }
+.legend-key { display: inline-flex; gap: 5px; align-items: center }
+.legend-key svg { width: 12px; min-height: 0 }
 :focus-visible { outline: 3px solid #5b86ff; outline-offset: 2px }
 @media (max-width: 720px) { .shell { width: calc(100% - 22px) } .top-inner, .heading { flex-wrap: wrap; padding: 10px 0 } .controls { grid-template-columns: 1fr 1fr } .controls > :first-child { grid-column: 1 / -1 } nav button { padding: 6px } }
 @media (max-width: 380px) { .metrics { grid-template-columns: 1fr } }

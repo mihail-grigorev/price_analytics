@@ -165,7 +165,11 @@ function renderChart(points) {
       dot.append(svgNode("title", {}, storeName(group[index].source) + " · " + money(group[index].rub_minor) + " · " + localDate(group[index].observed_at)));
       svg.append(dot);
     });
-    legend.append(element("span", (index + 1) + ". " + storeName(group[0].source)));
+    const key = element("span", undefined, "legend-key");
+    const marker = svgNode("svg", {viewBox: "0 0 12 12", "aria-hidden": "true"});
+    marker.append(svgNode("circle", {cx: 6, cy: 6, r: 4, fill: color}));
+    key.append(marker, storeName(group[0].source));
+    legend.append(key);
   });
   container.append(svg, legend);
 }
@@ -180,6 +184,7 @@ async function audit() {
     table(["Время", "Источник", "Код", "Подробности"], data.errors.map(row => tableRow([
       localDate(row.observed_at), storeName(row.source), row.code, row.detail,
     ]))));
+  if (data.pending_delivery) section.prepend(element("p", "Ожидают доставки в Kafka: " + data.pending_delivery));
 }
 
 async function review() {
@@ -238,8 +243,9 @@ $("collect").addEventListener("click", safe(async () => {
   try {
     const result = await api("/api/collect?sku=" + $("product").value, {method: "POST"});
     await selectProduct();
-    updateStatus({ok: "Наблюдения обновлены.", partial: "Сбор частично успешен. Подробности в журнале.",
-      failed: "Сбор завершился с ошибками. Подробности в журнале."}[result.status] || "Запуск зарегистрирован.");
+    const message = {ok: "Наблюдения обновлены.", partial: "Сбор частично успешен. Подробности в журнале.",
+      failed: "Сбор завершился с ошибками. Подробности в журнале."}[result.status] || "Запуск зарегистрирован.";
+    updateStatus(message + (result.delivery === "pending" ? " События ожидают отправки в Kafka." : ""));
   } finally {
     $("collect").disabled = false;
   }

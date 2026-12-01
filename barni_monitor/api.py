@@ -43,6 +43,7 @@ def dispatch(method, path, query="", body=None):
             return 200, "", {"product": BY_SKU[sku], "current": current, "history": history}
         if method == "GET" and path == "/api/audit":
             return 200, "", {
+                "pending_delivery": db.execute("SELECT COUNT(*) FROM outbox WHERE delivered_at IS NULL").fetchone()[0],
                 "runs": [dict(row) for row in db.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT 20")],
                 "sources": [dict(row) for row in db.execute("""
                     SELECT s.*, r.started_at FROM source_runs s JOIN runs r ON r.id=s.run_id
