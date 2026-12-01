@@ -31,6 +31,14 @@ WEB = {
     "alibaba": ("Alibaba", "alibaba.com", "b2b_wholesale", 168),
     "1688": ("1688", "1688.com", "b2b_wholesale", 168),
 }
+SUPPLEMENTAL = {
+    "lifebook": ("Лайфбук/Шоп", "lifebook-shop.ru", "b2c_ru", 24),
+    "market777": ("Market777", "market777.ru", "b2c_ru", 24),
+    "softmagazin": ("СофтМагазин", "softmagazin.ru", "b2c_ru", 24),
+    "infotech": ("Инфотех", "i-teh.com", "b2c_ru", 24),
+    "kotofoto": ("КотоФото", "kotofoto.ru", "b2c_ru", 24),
+}
+WEB.update(SUPPLEMENTAL)
 TELEGRAM = {
     "pepperru": "telegram_promo", "skidkimt": "telegram_promo",
     "Inter_sh0p": "telegram_promo", "pcdatshop": "telegram_promo",

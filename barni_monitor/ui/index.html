@@ -13,11 +13,12 @@
     <nav aria-label="Разделы"><button type="button" data-view="market" aria-current="page">Рынок</button><button type="button" data-view="audit">Журнал сбора</button><button type="button" data-view="review">Проверка матчей</button></nav>
   </div></header>
   <main class="shell">
-    <div class="heading"><div><p class="eyebrow">АНАЛИТИКА КОНКУРЕНТОВ</p><h1 id="page-title">Мониторинг цен</h1></div><a class="secondary" href="/api/coverage.csv" download="coverage.csv">Скачать матрицу CSV</a></div>
+    <div class="heading"><div><h1 id="page-title">Мониторинг цен</h1></div><a class="secondary" href="/api/coverage.csv" download="coverage.csv">Скачать матрицу CSV</a></div>
     <p id="status" role="status" aria-live="polite"></p>
     <section id="market">
       <div class="controls"><div><label for="product">Товар тестового набора</label><select id="product"></select></div><div><label for="segment">Сегмент</label><select id="segment"></select></div><button id="collect" class="primary" type="button">Найти цены и акции</button></div>
       <p class="product-name" id="product-name"></p>
+      <p class="market-freshness" id="market-freshness"></p>
       <section class="panel price-basis" aria-label="Наша цена">
         <form id="own-price-form">
           <div class="price-field"><label for="own-price">Наша цена, ₽</label>
@@ -27,20 +28,32 @@
         <p id="price-note" role="status">Введите цену, чтобы увидеть сравнение. Цена сохраняется отдельно для каждого товара.</p>
       </section>
       <div class="metrics" id="metrics"></div>
+      <div class="market-charts">
+        <section class="panel snapshot-panel">
+          <div class="panel-head"><h2>Срез цен</h2><span class="chart-unit">₽</span></div>
+          <div id="price-bars"></div>
+        </section>
+        <section class="panel trend-panel" id="local-chart">
+          <div class="panel-head"><div><h2>Динамика цен</h2><p id="history-note"></p></div>
+            <label for="history-range" class="sr-only">Период графика</label>
+            <select id="history-range"><option value="7">7 дней</option><option value="30">30 дней</option><option value="all" selected>Всё время</option></select>
+          </div>
+          <div id="chart"></div>
+        </section>
+      </div>
       <section class="panel">
         <div class="panel-head"><h2>Акции и условия конкурентов</h2><span id="promo-count"></span></div>
         <div id="promo-cards" class="promo-grid"></div>
       </section>
       <section class="panel"><div class="panel-head"><h2>Сравнение с нашей ценой</h2></div><div class="scroll"><table><thead><tr><th>Источник</th><th>Тип данных</th><th>Цена</th><th>До скидки</th><th>Скидка</th><th>К нашей цене</th><th>Наличие</th><th>Промо и условия</th><th>Наблюдение</th></tr></thead><tbody id="offers"></tbody></table></div></section>
-      <section class="panel" id="bi-panel" hidden>
-        <div class="panel-head"><h2>Графики Superset</h2><div class="bi-actions"><button type="button" id="bi-refresh">Обновить графики</button><a id="bi-link" target="_blank" rel="noopener">Открыть в отдельной вкладке</a></div></div>
-        <iframe id="bi-frame" title="История и сравнение цен в Superset" loading="lazy"></iframe>
-      </section>
-      <section class="panel" id="local-chart"><div class="panel-head"><h2>История цен</h2><span id="history-note"></span></div><div id="chart"></div></section>
       <section class="panel">
         <details id="source-details"><summary>Статус проверки источников <span id="source-count"></span></summary>
           <div id="source-coverage"></div>
         </details>
+      </section>
+      <section class="panel" id="bi-panel" hidden>
+        <div class="panel-head"><h2>Графики Superset</h2><div class="bi-actions"><button type="button" id="bi-refresh">Обновить графики</button><a id="bi-link" target="_blank" rel="noopener">Открыть в отдельной вкладке</a></div></div>
+        <iframe id="bi-frame" title="История и сравнение цен в Superset" loading="lazy"></iframe>
       </section>
     </section>
     <section id="audit" hidden><div class="panel" id="audit-content"></div></section>

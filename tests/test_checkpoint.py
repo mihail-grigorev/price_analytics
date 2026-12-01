@@ -10,7 +10,7 @@ from unittest.mock import patch
 from barni_monitor import collect as jobs, sources, store
 from barni_monitor.api import dispatch
 from barni_monitor.domain import amount, match_offer
-from barni_monitor.network import biggeek_price_details
+from barni_monitor.network import biggeek_price_details, web_offers
 from barni_monitor.public_promos import parse_public_promos
 from barni_monitor.sources import FIXTURES, SourceError, StructuredHTML, check_url, structured_offers
 from barni_monitor.stream import price_alert
@@ -19,6 +19,42 @@ FIXTURE_DIR = sources.FIXTURE_DIR
 
 
 class DomainTest(unittest.TestCase):
+    def test_collection_follows_alternative_card_only_when_access_is_allowed(self):
+        broken, alternative = {"url": "https://regard.ru/broken"}, {"url": "https://regard.ru/alternative"}
+        raw = {"external_id": "alt", "name": "Acer AG14-I71M-53GM", "price": "78560",
+               "currency": "RUB", "url": alternative["url"], "method": "test", "segment": "b2c_ru"}
+        for code, expected in (("ERR_DATA_NOT_FOUND", "partial"), ("ERR_ROBOTS", "failed")):
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder, \
+                    patch.object(store, "RUNTIME", Path(folder)), patch.dict(os.environ, {"KAFKA_BOOTSTRAP": ""}), \
+                    patch.object(jobs, "discovery_items", return_value=[broken]), \
+                    patch.object(jobs, "search_items", return_value=[alternative]) as lookup, \
+                    patch.object(jobs, "external_offers", side_effect=[SourceError(code, "probe"), [raw]]):
+                result = jobs.collect(["regard"], sku=3)
+                self.assertEqual(result["status"], expected)
+                self.assertEqual(bool(lookup.called), code == "ERR_DATA_NOT_FOUND")
+
+    @unittest.skipUnless(find_spec("bs4"), "requires BeautifulSoup from requirements.txt")
+    def test_microdata_uses_primary_product_and_rejects_zero_prices(self):
+        body = """<main><div itemscope itemtype="https://schema.org/Product">
+            <h1 itemprop="name">Notebook A</h1>
+            <meta itemprop="sku" content="A1">
+            <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+              <meta itemprop="priceCurrency" content="RUB">
+              <meta itemprop="price" content="78560">
+              <link itemprop="availability" href="https://schema.org/InStock">
+            </div></div>
+            <div itemscope itemtype="https://schema.org/Product">
+              <span itemprop="name">Notebook B</span>
+              <div itemprop="offers" itemscope itemtype="https://schema.org/Offer">
+                <meta itemprop="priceCurrency" content="RUB">
+                <meta itemprop="price" content="19999">
+              </div></div></main>"""
+        arguments = ("https://www.market777.ru/product/one/", "market777.ru", "b2c_ru")
+        _, offers = web_offers(body, *arguments)
+        self.assertEqual([(row["name"], row["price"], row["in_stock"]) for row in offers],
+                         [("Notebook A", "78560", True)])
+        self.assertEqual(web_offers(body.replace('content="78560"', 'content="0"'), *arguments)[1], [])
+
     def test_own_price_is_validated_persisted_and_scoped_by_sku(self):
         with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)):
             self.assertIsNone(dispatch("GET", "/api/product/5")[2]["own_price"])
@@ -155,6 +191,8 @@ class FixtureIntegrationTest(unittest.TestCase):
                     os.environ, {"KAFKA_BOOTSTRAP": "", "ENABLE_EXTERNAL_SOURCES": "0"}):
             first = jobs.collect(run_id="first")
             self.assertEqual(first["status"], "ok")
+            self.assertEqual(dispatch("GET", "/api/run/first")[2],
+                             {"status": "ok", "completed": 5, "total": 5})
             self.assertEqual({row["source"]: row["offers"] for row in first["sources"]},
                              {"byte_harbor": 2, "klava_shop": 8, "mouse_store": 8, "phone": 8, "technomarket": 11})
             jobs.collect(run_id="first")
@@ -166,7 +204,7 @@ class FixtureIntegrationTest(unittest.TestCase):
             _, _, acer = dispatch("GET", "/api/product/3")
             self.assertEqual(len(acer["history"]), 2)
             self.assertEqual(len(acer["current"]), 1)
-            self.assertEqual(len(acer["sources"]), 26)
+            self.assertEqual(sum(row["registry"] == "case" for row in acer["sources"]), 26)
             self.assertEqual([row["source"] for row in acer["sources"] if row["status"] == "found"],
                              ["technomarket"])
             self.assertIn("ACER5", acer["current"][0]["promo"])

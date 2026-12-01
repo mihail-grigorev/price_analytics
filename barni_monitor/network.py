@@ -180,49 +180,53 @@ def external_config():
     return json.loads(path.read_text(encoding="utf-8")) if path.is_file() else {}
 
 
-def has_catalog_item(source, sku, config):
-    if any(item.get("sku") in (None, sku) or sku is None for item in config.get("sources", {}).get(source, [])):
-        return True
-    urls = PUBLIC_CATALOG.get(source, {})
-    return bool(urls if sku is None else urls.get(str(sku)))
-
-
 def discovery_items(source, sku, config):
     overrides = [item for item in config.get("sources", {}).get(source, [])
                  if sku is None or item.get("sku") in (None, sku)]
     seen = set()
     for item in overrides:
-        seen.add(item["url"])
-        yield item
+        if item["url"] not in seen:
+            seen.add(item["url"])
+            yield item
     for ident, urls in PUBLIC_CATALOG.get(source, {}).items():
         if sku is None or int(ident) == sku:
             for url in urls:
                 if url not in seen:
+                    seen.add(url)
                     yield {"sku": int(ident), "url": url}
-    if has_catalog_item(source, sku, config):
-        return
+
+
+def search_items(source, sku, seen):
     key = os.getenv("BRAVE_SEARCH_API_KEY")
-    if not key:
+    if not key or sku is None:
         return
     import httpx
     _, host, _, _ = WEB[source]
-    products = [BY_SKU[sku]] if sku is not None else BY_SKU.values()
-    for product in products:
-        response = httpx.get("https://api.search.brave.com/res/v1/web/search",
-                             params={"q": f'site:{host} "{product["model"]}"', "count": 4},
-                             headers={"X-Subscription-Token": key}, timeout=6)
-        if response.status_code != 200:
-            raise SourceError("ERR_DISCOVERY", f"Search service returned HTTP {response.status_code}")
-        for result in response.json().get("web", {}).get("results", []):
-            url = result.get("url", "")
-            try:
-                parsed = check_url(url, host)
-            except (SourceError, ValueError):
-                continue
-            if parsed.path == "/" or parsed.path.lower().endswith((".pdf", ".docx", ".zip")) or url in seen:
-                continue
-            seen.add(url)
-            yield {"sku": product["sku"], "url": url}
+    product = BY_SKU[sku]
+    query = f'site:{host} "{product["model"]}"'
+    response = httpx.get("https://api.search.brave.com/res/v1/web/search",
+                         params={"q": query, "count": 4},
+                         headers={"X-Subscription-Token": key}, timeout=6)
+    if response.status_code != 200:
+        raise SourceError("ERR_DISCOVERY", f"Search service returned HTTP {response.status_code}")
+    for result in response.json().get("web", {}).get("results", []):
+        url = result.get("url", "")
+        try:
+            parsed = check_url(url, host)
+        except (SourceError, ValueError):
+            continue
+        if parsed.path == "/" or parsed.path.lower().endswith((".pdf", ".docx", ".zip")) or url in seen:
+            continue
+        seen.add(url)
+        yield {"sku": sku, "url": url}
+
+
+def has_price(value):
+    try:
+        amount(value)
+    except ValueError:
+        return False
+    return True
 
 
 def web_offers(html, url, host, segment):
@@ -234,17 +238,60 @@ def web_offers(html, url, host, segment):
             canonical = url
     else:
         canonical = url
-    offers = list(structured_offers(parser, canonical, segment))
+    offers = [row for row in structured_offers(parser, canonical, segment) if has_price(row["price"])]
+    if not offers and re.search(r"schema.org/Product", html, re.I):
+        offers = microdata_offers(html, canonical, segment)
     data = parser.meta
     if not offers and data.get("og:type") in {"product", "product.item"} and all(
         data.get(key) for key in ("og:title", "product:price:amount", "product:price:currency")
-    ):
+    ) and has_price(data["product:price:amount"]):
         offers.append({
             "name": data["og:title"], "price": data["product:price:amount"],
             "currency": data["product:price:currency"], "url": canonical, "external_id": canonical,
             "segment": segment, "method": "open_graph_product",
         })
     return parser, offers
+
+
+def microdata_offers(html, url, segment):
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    products = soup.select('[itemscope][itemtype$="/Product"]')
+    primary = soup.find("h1")
+    headline = primary.get_text(" ", strip=True) if primary else None
+    rows = []
+    for product in products:
+        def property_value(scope, key):
+            node = scope.select_one(f'[itemprop~="{key}"]')
+            if node is None:
+                return None
+            return node.get("content") or node.get("href") or node.get_text(" ", strip=True)
+
+        name = property_value(product, "name")
+        if headline and name and normalized(headline) != normalized(name) and (
+            normalized(name) not in normalized(headline)
+        ):
+            continue
+        if headline and primary not in product.descendants and not name:
+            continue
+        name = headline or name
+        if not name:
+            continue
+        offers = product.select('[itemprop~="offers"][itemscope]')
+        for offer in offers:
+            currency = property_value(offer, "priceCurrency")
+            price = property_value(offer, "price")
+            if not currency or not has_price(price):
+                continue
+            stock = (property_value(offer, "availability") or "").rsplit("/", 1)[-1]
+            sku = property_value(product, "sku")
+            rows.append({
+                "external_id": sku or url, "name": name, "price": price, "currency": currency,
+                "in_stock": {"InStock": True, "OutOfStock": False, "SoldOut": False}.get(stock),
+                "attributes": {"sku": sku, "mpn": property_value(product, "mpn")},
+                "segment": segment, "method": "schema_microdata", "url": url,
+            })
+    return rows if len(rows) == 1 else []
 
 
 def biggeek_price_details(html, offer):
@@ -272,6 +319,48 @@ def biggeek_price_details(html, offer):
         offer["promo"] = offer.get("promo") or "Trade-in"
 
 
+def storefront_offer(html, url, source, segment):
+    """Read specific primary product blocks on stores without usable JSON-LD."""
+    from bs4 import BeautifulSoup
+    soup = BeautifulSoup(html, "html.parser")
+    if source == "market777":
+        scope = soup.select_one(".item_main_info .main_item_wrapper .prices_block")
+        title = soup.select_one("h1#pagetitle")
+        current = scope.select('[itemprop~="offers"] [itemprop~="price"][content]') if scope else []
+        if len(current) != 1 or title is None:
+            return None
+        offer = current[0].find_parent(attrs={"itemprop": "offers"})
+        currency = offer.select_one('meta[itemprop~="priceCurrency"][content]')
+        if currency is None or currency["content"] != "RUB":
+            return None
+        stock = offer.select_one('link[itemprop~="availability"][href]')
+        code = stock["href"].rsplit("/", 1)[-1] if stock else ""
+        in_stock = {"InStock": True, "OutOfStock": False, "SoldOut": False}.get(code)
+        old_node = scope.select_one(".price_group.OLD .price_value")
+        previous = old_node.get_text(" ", strip=True) if old_node else None
+        price = current[0]["content"]
+    else:
+        scope = soup.select_one("article.content-page-product")
+        if scope is None:
+            return None
+        title = scope.select_one("h1.cardtitle")
+        current = scope.select(".price-block .short-product-card .prices-wrapper span.price")
+        if len(current) != 1 or title is None:
+            return None
+        price_text = current[0].get_text(" ", strip=True)
+        price_match = re.fullmatch(r"([0-9][0-9\s]*(?:[.,][0-9]{1,2})?)\s*руб\.", price_text)
+        if not price_match:
+            return None
+        price, previous, in_stock = price_match[1], None, None
+    if not has_price(price):
+        return None
+    old_price = previous if has_price(previous) and amount(previous) > amount(price) else None
+    return {
+        "external_id": url, "name": title.get_text(" ", strip=True), "price": price, "old_price": old_price,
+        "currency": "RUB", "in_stock": in_stock, "method": "storefront_css", "segment": segment, "url": url,
+    }
+
+
 def external_offers(source, item, config):
     host, segment = WEB[source][1:3]
     url = item["url"]
@@ -286,6 +375,15 @@ def external_offers(source, item, config):
         html = Retrying(stop=stop_after_attempt(2), wait=wait_exponential(min=1, max=2),
                         retry=retry_if_exception(retryable), reraise=True)(read_url, url, host)
     parser, offers = web_offers(html, url, host, segment)
+    if source in {"market777", "kotofoto"}:
+        fallback = storefront_offer(html, url, source, segment)
+        if fallback and not offers:
+            offers.append(fallback)
+        elif fallback and len(offers) == 1:
+            offer = offers[0]
+            if (normalized(fallback["name"]) == normalized(offer.get("name")) and
+                    amount(fallback["price"]) == amount(offer["price"]) and fallback["old_price"]):
+                offer["old_price"] = fallback["old_price"]
     if not offers and item.get("css"):
         offers = [row for row in css_offers(html, url, segment, item["css"]) if row["price"] and row["name"]]
     if not offers and re.search(r"\bcaptcha\b|подтвердите, что вы не робот", " ".join(parser.visible), re.I):
@@ -304,6 +402,9 @@ def external_offers(source, item, config):
         if counts[offer["external_id"]] > 1:
             raise SourceError("ERR_AMBIGUOUS_OFFER", "Multiple offers share the same identity")
         attributes = dict(offer.get("attributes") or {})
+        if str(offer.get("brand", "")).strip().casefold() == "bloody":
+            attributes["source_brand"] = offer["brand"]
+            offer["brand"] = "A4TECH"
         if (str(attributes.get("color", "")).casefold() == "black"
                 or not attributes.get("color") and re.search(r"\bblack\b", offer["name"] or "", re.I)):
             attributes["color"] = "чёрный"

@@ -96,5 +96,21 @@
     "14": [
       "https://www.ozon.ru/product/klaviatura-mehanicheskaya-igrovaya-a4tech-bloody-s98-naraka-blms-plus-usb-s-podsvetkoy-rgb-krasnyy-belyy-chernyy-1579327603/"
     ]
+  },
+  "lifebook": {
+    "3": ["https://lifebook-shop.ru/catalog/notebooks/acer/nx_w25cd_001/"],
+    "7": ["https://lifebook-shop.ru/catalog/accessories/external-drives/hdtb510ek3aa/"]
+  },
+  "market777": {
+    "3": ["https://www.market777.ru/product/noutbuk-acer-aspire-go-ag14-i71m-53gm-14-wuxga-ips-ultra5-125h-16gb-lpddr5x-512gb-rj-45-arc-noos/"]
+  },
+  "softmagazin": {
+    "8": ["https://www.softmagazin.ru/seagate/stkm5000400/"]
+  },
+  "infotech": {
+    "7": ["https://i-teh.com/catalog/zhestkie_diski/vneshniy_zhestkiy_disk_toshiba_canvio_basics_hdtb510ek3aa_1tb_2_5/"]
+  },
+  "kotofoto": {
+    "7": ["https://kotofoto.ru/moskva/shop/uid_633547_vneshniy_zhestkiy_disk_toshiba_canvio_basics_1tb_black_hdtb510ek3aa.html"]
   }
 }

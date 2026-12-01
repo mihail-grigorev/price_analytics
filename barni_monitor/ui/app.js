@@ -11,6 +11,7 @@ const palette = ["#315cc4", "#078459", "#ac5608", "#9841a3", "#9e3b50", "#2d788f
 const sourceStates = {
   found: "Есть цена", review: "Проверка конфигурации", different_category: "Другая категория витрины",
   blocked: "Доступ ограничен", unavailable: "Сбор не удался",
+  no_price: "Цена в карточке не подтверждена",
   no_candidate: "Нет ссылки на карточку", no_offer: "Подтверждённое предложение не найдено",
   not_checked: "Ожидает проверки",
 };
@@ -110,7 +111,14 @@ async function selectProduct() {
 function renderCoverage() {
   const sources = productData.sources;
   const counts = sources.filter(item => item.status === "found").length;
-  $("source-count").textContent = " · " + counts + " с ценами / " + sources.length;
+  const latest = sources.reduce((mostRecent, source) => {
+    const observed = Date.parse(source.last_checked);
+    return observed > mostRecent ? observed : mostRecent;
+  }, 0);
+  $("market-freshness").textContent = latest ? "Последняя проверка товара · " + localDate(latest) : "";
+  const extra = sources.filter(item => item.registry === "additional").length;
+  $("source-count").textContent = " · " + counts + " с ценами / " + sources.length +
+    (extra ? " · " + (sources.length - extra) + " по кейсу + " + extra + " доп." : "");
   $("source-coverage").replaceChildren(table(["Источник", "Тип данных", "Результат", "Проверка"], sources.map(row => tableRow([
     sourceLink(row.label, row.url), segmentNames[row.segment], sourceStates[row.status], localDate(row.last_checked),
   ]))));
@@ -133,7 +141,6 @@ function renderSuperset(chosen) {
   base.searchParams.set("show_filters", "0");
   if ($("bi-frame").src !== base.href) $("bi-frame").src = base.href;
   $("bi-panel").hidden = false;
-  $("local-chart").hidden = true;
 }
 
 function priceDraft() {
@@ -170,6 +177,44 @@ function comparePrice(other, own) {
 
 function offerStock(row) {
   return row.in_stock === true ? "В наличии" : row.in_stock === false ? "Нет в наличии" : "Наличие не указано";
+}
+
+function renderPriceBars(offers, own, demo) {
+  const root = $("price-bars");
+  const cheapest = new Map();
+  const rank = stock => stock === true ? 0 : stock === null ? 1 : 2;
+  for (const offer of offers) {
+    const stored = cheapest.get(offer.source);
+    if (!stored || rank(offer.in_stock) < rank(stored.in_stock) ||
+        (rank(offer.in_stock) === rank(stored.in_stock) && offer.price_minor < stored.price_minor)) {
+      cheapest.set(offer.source, offer);
+    }
+  }
+  const rows = [...cheapest.values()].sort((a, b) => a.price_minor - b.price_minor);
+  if (!rows.length) {
+    root.replaceChildren(element("p", demo ? "Нет цен учебных витрин для этого товара." :
+      "Пока нет сопоставимых цен российских магазинов в выбранном сегменте.", "empty"));
+    return;
+  }
+  const largest = Math.max(own ?? 0, ...rows.map(row => row.price_minor));
+  const chart = element("ol", undefined, "price-bars");
+  const visible = own == null ? rows : [{source: null, price_minor: own, in_stock: true}, ...rows];
+  for (const offer of visible) {
+    const item = element("li");
+    const label = offer.source ? storeName(offer.source) : "Наша цена";
+    const line = element("div", undefined, "bar-label");
+    line.append(element("span", label), element("strong", money(offer.price_minor)));
+    const bar = element("meter");
+    bar.min = 0;
+    bar.max = largest;
+    bar.value = offer.price_minor;
+    bar.setAttribute("aria-label", label);
+    bar.className = offer.source == null ? "bar-own" : offer.in_stock === false ? "bar-unavailable" : "bar-shop";
+    item.append(line, bar);
+    if (offer.source != null) item.append(element("span", offerStock(offer), "bar-stock"));
+    chart.append(item);
+  }
+  root.replaceChildren(chart);
 }
 
 function promoTypes(row) {
@@ -235,6 +280,7 @@ function renderMarket() {
     return card;
   }));
   renderPromos(promos);
+  renderPriceBars(offers.filter(comparable), own, chosen === "case_fixture");
   const orderedSegments = ["b2c_ru", "reference", "crossborder_b2c", "telegram_promo", "telegram_price_list", "b2b_wholesale", "case_fixture"];
   offers.sort((a, b) => orderedSegments.indexOf(a.segment) - orderedSegments.indexOf(b.segment) ||
      (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
@@ -251,20 +297,22 @@ function renderMarket() {
     row.firstChild.colSpan = 9;
     $("offers").append(row);
   }
-  const total = history.filter(row => row.rub_minor != null).length;
-  $("history-note").textContent = total + " набл. · ₽" + (chosen === "case_fixture" ? " · учебные витрины" : "");
+  const window = $("history-range").value;
+  const threshold = window === "all" ? 0 : Date.now() - Number(window) * 86400000;
+  const points = history.filter(row => row.rub_minor != null && Date.parse(row.observed_at) >= threshold);
+  $("history-note").textContent = points.length + " наблюд. · ₽";
+  renderChart(points);
   if (supersetOrigin) renderSuperset(chosen);
-  else renderChart(history.filter(row => row.rub_minor != null));
 }
 
 function renderChart(points) {
   const container = $("chart");
   container.replaceChildren();
   if (!points.length) {
-    container.append(element("p", "Цены для графика появятся после сбора.", "empty"));
+    container.append(element("p", "За этот период наблюдений пока нет.", "empty"));
     return;
   }
-  const width = 900, height = 220, left = 95, right = 26, top = 14, bottom = 40;
+  const width = 640, height = 240, left = 83, right = 23, top = 18, bottom = 35;
   const times = points.map(item => Date.parse(item.observed_at));
   const prices = points.map(item => item.rub_minor);
   const minTime = Math.min(...times), maxTime = Math.max(...times);
@@ -279,7 +327,7 @@ function renderChart(points) {
     if (value !== undefined) node.textContent = value;
     return node;
   };
-  const svg = svgNode("svg", {viewBox: "0 0 900 220", role: "img", "aria-label": "История наблюдений цены по площадкам"});
+  const svg = svgNode("svg", {viewBox: `0 0 ${width} ${height}`, role: "img", "aria-label": "История наблюдений цены по площадкам"});
   for (let tick = 0; tick <= 4; tick++) {
     const price = min + tick * (max - min) / 4;
     const pos = y(price);
@@ -301,19 +349,24 @@ function renderChart(points) {
   [...groups.values()].forEach((group, index) => {
     const color = palette[index % palette.length];
     const coords = group.map(point => [x(Date.parse(point.observed_at)), y(point.rub_minor)]);
-    if (coords.length > 1) svg.append(svgNode("polyline", {points: coords.map(pair => pair.join(",")).join(" "), fill: "none", stroke: color, "stroke-width": 2.5}));
+    if (coords.length > 1) svg.append(svgNode("polyline", {points: coords.map(pair => pair.join(",")).join(" "),
+      fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round",
+      "stroke-dasharray": group[0].segment === "case_fixture" ? "5 4" : "none"}));
     coords.forEach(([cx, cy], index) => {
-      const dot = svgNode("circle", {cx, cy, r: 4, fill: color});
-      dot.append(svgNode("title", {}, storeName(group[index].source) + " · " + money(group[index].rub_minor) + " · " + localDate(group[index].observed_at)));
+      const tip = storeName(group[index].source) + " · " + money(group[index].rub_minor) + " · " + localDate(group[index].observed_at);
+      const dot = svgNode("circle", {cx, cy, r: 4.5, fill: color, stroke: "#fff", "stroke-width": 1.5, tabindex: 0, "aria-label": tip});
+      dot.append(svgNode("title", {}, tip));
+      for (const event of ["pointerenter", "focus"]) dot.addEventListener(event, () => { tooltip.textContent = tip; });
       svg.append(dot);
     });
     const key = element("span", undefined, "legend-key");
     const marker = svgNode("svg", {viewBox: "0 0 12 12", "aria-hidden": "true"});
     marker.append(svgNode("circle", {cx: 6, cy: 6, r: 4, fill: color}));
-    key.append(marker, storeName(group[0].source));
+    key.append(marker, storeName(group[0].source) + (group[0].segment === "case_fixture" ? " · учебная витрина" : ""));
     legend.append(key);
   });
-  container.append(svg, legend);
+  const tooltip = element("p", "Наведите на точку, чтобы увидеть цену и время.", "chart-tooltip");
+  container.append(svg, legend, tooltip);
 }
 
 async function audit() {
@@ -379,6 +432,7 @@ document.querySelectorAll("nav button").forEach(button => button.addEventListene
 
 $("product").addEventListener("change", safe(selectProduct));
 $("segment").addEventListener("change", renderMarket);
+$("history-range").addEventListener("change", renderMarket);
 $("own-price").addEventListener("input", () => {
   updateOwnPrice();
   renderMarket();
@@ -414,15 +468,32 @@ $("bi-refresh").addEventListener("click", () => {
 $("collect").addEventListener("click", safe(async () => {
   $("collect").disabled = true;
   const sku = $("product").value;
+  const run = globalThis.crypto?.randomUUID?.() || `market-${Date.now()}-${Math.random().toString(36).slice(2)}`;
+  const total = productData.sources.length;
+  let running = true;
+  let polling = false;
   updateStatus("Проверяем витрины, магазины и каналы для выбранного товара…");
+  const poll = setInterval(async () => {
+    if (polling) return;
+    polling = true;
+    try {
+      const state = await api("/api/run/" + run);
+      if (running && $("product").value === sku) {
+        updateStatus(`Обработано источников: ${state.completed} из ${state.total ?? total}…`);
+      }
+    } catch { /* The full collection response reports errors. */ }
+    finally { polling = false; }
+  }, 1400);
   try {
-    const result = await api("/api/collect?sku=" + sku, {method: "POST"});
+    const result = await api(`/api/collect?sku=${sku}&run_id=${run}`, {method: "POST"});
     if ($("product").value !== sku) return;
     await selectProduct();
     const message = {ok: "Наблюдения обновлены.", partial: "Сбор частично успешен. Подробности в журнале.",
       failed: "Сбор завершился с ошибками. Подробности в журнале."}[result.status] || "Запуск зарегистрирован.";
     updateStatus(message + (result.delivery === "pending" ? " События ожидают отправки в Kafka." : ""));
   } finally {
+    running = false;
+    clearInterval(poll);
     $("collect").disabled = false;
   }
 }));

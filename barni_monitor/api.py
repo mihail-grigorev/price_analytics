@@ -1,6 +1,7 @@
 """Read model and manual collection facade used by both HTTP entry points."""
 import csv
 import io
+import json
 import os
 import re
 from pathlib import Path
@@ -8,7 +9,7 @@ from urllib.parse import parse_qs, urlsplit
 
 from .collect import collect
 from .domain import BY_SKU, CATALOG, amount
-from .network import external_config, has_catalog_item
+from .network import discovery_items, external_config
 from .sources import FIXTURES, TELEGRAM, WEB
 from .store import (
     connection, coverage, decide, latest_and_history, own_price, product_source_coverage, review_queue,
@@ -57,6 +58,13 @@ def dispatch(method, path, query="", body=None):
         if method == "GET" and path == "/health":
             db.execute("SELECT 1")
             return 200, "", {"status": "ok"}
+        if method == "GET" and path.startswith("/api/run/"):
+            run_id = path.rsplit("/", 1)[-1]
+            row = db.execute("SELECT status, sources FROM runs WHERE id=?", (run_id,)).fetchone()
+            if row is None:
+                return 200, "", {"status": "queued", "completed": 0}
+            completed = db.execute("SELECT count(*) FROM source_runs WHERE run_id=?", (run_id,)).fetchone()[0]
+            return 200, "", {"status": row["status"], "completed": completed, "total": len(json.loads(row["sources"]))}
         if method == "POST" and path.startswith("/api/own-price/"):
             sku = int(path.rsplit("/", 1)[-1])
             if sku not in BY_SKU:
@@ -73,7 +81,8 @@ def dispatch(method, path, query="", body=None):
                 return 404, "", {"error": "Товар не найден"}
             current, history = latest_and_history(db, sku)
             config = external_config()
-            known_sources = {source for source in WEB if has_catalog_item(source, sku, config)}
+            known_sources = {source: item["url"] for source in WEB
+                             if (item := next(discovery_items(source, sku, config), None))}
             return 200, "", {"product": BY_SKU[sku], "current": current, "history": history, "own_price": own_price(db, sku),
                              "sources": product_source_coverage(db, sku, current, known_sources)}
         if method == "GET" and path == "/api/audit":

@@ -8,7 +8,7 @@ from datetime import datetime, timezone
 from uuid import uuid4
 
 from .domain import BY_SKU, digest, dumps, normalize, now
-from .network import discovery_items, external_config, external_offers, robots
+from .network import discovery_items, external_config, external_offers, robots, search_items
 from .public_promos import public_promos
 from .sources import FIXTURES, FIXTURE_DIR, TELEGRAM_SOURCES, WEB, SourceError, fixture_offers
 from .store import connection, save_offer
@@ -109,6 +109,7 @@ def run_source(run_id, source, sku, config, producer, scheduled):
     errors, offers = [], 0
     checked = 0
     candidate_found = False
+    confirmed = False
     observed_at = now()
     segment_name = FIXTURES[source][2] if source in FIXTURES else None
     applicable = not (sku and segment_name and BY_SKU[sku]["category"] != segment_name)
@@ -131,7 +132,7 @@ def run_source(run_id, source, sku, config, producer, scheduled):
         })
 
     def record(raw):
-        nonlocal offers, candidate_found
+        nonlocal offers, candidate_found, confirmed
         envelope = raw | {"run_id": run_id, "source": source, "observed_at": raw.get("observed_at", observed_at)}
         try:
             offer = normalize(envelope)
@@ -141,6 +142,7 @@ def run_source(run_id, source, sku, config, producer, scheduled):
         if sku and offer["sku"] != sku:
             return
         candidate_found = True
+        confirmed |= offer["status"] == "auto"
         with connection() as db:
             offers += save_offer(db, offer)
             enqueue(db, producer, "prices.raw", offer["event_id"], envelope)
@@ -160,16 +162,25 @@ def run_source(run_id, source, sku, config, producer, scheduled):
         except Exception as exc:
             failure(exc, f"https://t.me/s/{TELEGRAM_SOURCES[source]}")
     elif applicable:
-        try:
-            for item in discovery_items(source, sku, config):
+        seen = set()
+
+        def check_items(items):
+            nonlocal checked
+            for item in items:
                 checked += 1
+                seen.add(item["url"])
                 try:
                     for raw in external_offers(source, item, config):
                         record(raw)
                 except Exception as exc:
                     failure(exc, item.get("url"))
                     if getattr(exc, "code", None) in {"ERR_ANTIBOT_BLOCKED", "ERR_ROBOTS"}:
-                        break
+                        return False
+            return True
+
+        try:
+            if check_items(discovery_items(source, sku, config)) and not confirmed:
+                check_items(search_items(source, sku, seen))
         except Exception as exc:
             failure(exc)
 

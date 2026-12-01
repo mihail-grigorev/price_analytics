@@ -5,7 +5,7 @@ from contextlib import contextmanager
 from pathlib import Path
 
 from .domain import BY_SKU, CATALOG, dumps, now
-from .sources import FIXTURES, RUNTIME, TELEGRAM, TELEGRAM_SOURCES, WEB
+from .sources import FIXTURES, RUNTIME, SUPPLEMENTAL, TELEGRAM, TELEGRAM_SOURCES, WEB
 
 SCHEMA = """
 CREATE TABLE IF NOT EXISTS runs (
@@ -112,7 +112,7 @@ def product_source_coverage(db, sku, current, known_sources):
     found = {row["source"] for row in current}
     pending = {row["source"] for row in review_queue(db) if row["sku"] == sku}
     attempts = db.execute("""
-        SELECT s.source, s.status, r.started_at, r.requested_sku, e.code
+        SELECT s.source, s.status, r.started_at, r.requested_sku, e.code, e.url
         FROM source_runs s JOIN runs r ON r.id=s.run_id
         LEFT JOIN errors e ON e.id = (
           SELECT id FROM errors WHERE run_id=s.run_id AND source=s.source ORDER BY rowid DESC LIMIT 1
@@ -145,9 +145,12 @@ def product_source_coverage(db, sku, current, known_sources):
             state = "different_category"
         elif attempt:
             state = ("blocked" if code in {"ERR_ROBOTS", "ERR_ANTIBOT_BLOCKED"}
+                     else "no_price" if code == "ERR_DATA_NOT_FOUND"
                      else "unavailable" if attempt["status"] == "failed"
                      else "no_candidate" if attempt["status"] == "no_candidate" else "no_offer")
-        result.append(dict(source=source, label=label, segment=segment, url=url, status=state,
+        candidate_url = known_sources.get(source) or (attempt["url"] if attempt else None)
+        result.append(dict(source=source, label=label, segment=segment, url=candidate_url or url, status=state,
+                           registry="additional" if source in SUPPLEMENTAL else "case",
                            last_checked=attempt["started_at"] if attempt else None, code=code))
     return result
 
