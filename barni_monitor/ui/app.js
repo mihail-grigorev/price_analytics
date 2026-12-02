@@ -3,11 +3,15 @@
 const $ = id => document.getElementById(id);
 const sourceNames = {};
 const segmentNames = {
-  all: "Все источники", market: "Розница РФ и Ситилинк", case_fixture: "Витрины кейса", reference: "Ситилинк · эталон", b2c_ru: "Розница РФ",
+  all: "Все источники", market: "Розница РФ и Ситилинк", case_fixture: "Витрины кейса",
+  reference: "Ситилинк · эталон", b2c_ru: "Розница РФ",
   crossborder_b2c: "Трансграничная розница", b2b_wholesale: "Опт",
   telegram_promo: "Telegram · промо", telegram_price_list: "Telegram · прайс-листы",
 };
-const palette = ["#315cc4", "#078459", "#ac5608", "#9841a3", "#9e3b50", "#2d788f"];
+const categoryNames = {
+  laptops: "Ноутбуки", phones: "Смартфоны", disks: "Накопители", mice: "Мыши", keyboards: "Клавиатуры",
+};
+const palette = ["#2350c8", "#097c57", "#d97706", "#7c3aed", "#be123c", "#0e7490"];
 const sourceStates = {
   found: "Есть цена", review: "Проверка конфигурации", different_category: "Другая категория витрины",
   blocked: "Доступ ограничен", unavailable: "Сбор не удался",
@@ -55,8 +59,8 @@ function sourceLink(name, url) {
   return link;
 }
 
-function tableRow(values, classes = {}) {
-  const row = element("tr");
+function tableRow(values, classes = {}, rowClass = "") {
+  const row = element("tr", undefined, rowClass);
   for (const [index, value] of values.entries()) {
     const cell = element("td", undefined, classes[index]);
     if (value instanceof Node) cell.append(value);
@@ -84,6 +88,25 @@ function updateStatus(message = "") {
   $("status").textContent = message;
 }
 
+async function refreshReviewBadge() {
+  try {
+    const queue = await api("/api/review");
+    const badge = $("review-badge");
+    badge.textContent = String(queue.length);
+    badge.hidden = !queue.length;
+  } catch { /* non-blocking */ }
+}
+
+function switchTab(selected) {
+  for (const item of document.querySelectorAll("nav button")) {
+    $(item.dataset.view).hidden = selected !== item.dataset.view;
+    if (item.dataset.view === selected) item.setAttribute("aria-current", "page");
+    else item.removeAttribute("aria-current");
+  }
+  const active = document.querySelector(`nav button[data-view="${selected}"]`);
+  $("page-title").textContent = selected === "market" ? "Мониторинг цен" : active.childNodes[0].textContent.trim();
+}
+
 async function selectProduct() {
   const marker = ++requestIndex;
   $("own-price").disabled = true;
@@ -100,6 +123,7 @@ async function selectProduct() {
   displayedPriceSku = data.product.sku;
   updateOwnPrice();
   $("product-name").textContent = data.product.name;
+  renderNormalizedSpecs(data.product, data.current);
   const segment = $("segment");
   const oldValue = segment.value;
   const groups = ["all", "market", ...new Set(data.history.map(offer => offer.segment))];
@@ -109,6 +133,27 @@ async function selectProduct() {
   renderMarket();
 }
 
+function renderNormalizedSpecs(product, offers) {
+  const pills = [
+    categoryNames[product.category] || product.category,
+    `Бренд: ${product.brand}`,
+    `Модель: ${product.model}`,
+  ];
+  const merged = {};
+  for (const offer of offers) {
+    Object.assign(merged, offer.normalized_specs || {});
+  }
+  if (merged.memory_config) pills.push(`Память: ${merged.memory_config.toUpperCase()}`);
+  else {
+    if (merged.ram_gb) pills.push(`RAM: ${merged.ram_gb} ГБ`);
+    if (merged.storage_gb) pills.push(`Накопитель: ${merged.storage_gb >= 1024 ? (merged.storage_gb / 1024) + " ТБ" : merged.storage_gb + " ГБ"}`);
+  }
+  if (merged.color) pills.push(`Цвет: ${merged.color}`);
+  if (merged.dpi) pills.push(`Сенсор: ${merged.dpi} DPI`);
+  if (merged.sim) pills.push(`SIM: ${merged.sim}`);
+  $("normalized-specs").replaceChildren(...pills.map(text => element("span", text, "spec-pill")));
+}
+
 function renderCoverage() {
   const sources = productData.sources;
   const counts = sources.filter(item => item.status === "found").length;
@@ -116,15 +161,19 @@ function renderCoverage() {
     const observed = Date.parse(source.last_checked);
     return observed > mostRecent ? observed : mostRecent;
   }, 0);
-  $("market-freshness").textContent = latest ? "Последняя проверка товара · " + localDate(latest) : "";
+  $("market-freshness").textContent = latest ? "Последняя проверка · " + localDate(latest) : "";
   const extra = sources.filter(item => item.registry === "additional").length;
   const demo = sources.filter(item => item.segment === "case_fixture" && item.status === "found").length;
-  $("offer-coverage").textContent = `Собраны цены · внешние источники: ${counts - demo} · учебные витрины: ${demo}`;
+  $("offer-coverage").textContent = `Охват цен · внешние магазины: ${counts - demo} · витрины кейса: ${demo}`;
   $("source-count").textContent = " · " + counts + " с ценами / " + sources.length +
     (extra ? " · " + (sources.length - extra) + " по кейсу + " + extra + " доп." : "");
-  $("source-coverage").replaceChildren(table(["Источник", "Тип данных", "Результат", "Проверка"], sources.map(row => tableRow([
-    sourceLink(row.label, row.url), segmentNames[row.segment], sourceStates[row.status], localDate(row.last_checked),
-  ]))));
+  $("source-coverage").replaceChildren(table(["Источник", "Тип данных", "Результат", "Проверка"], sources.map(row => {
+    const stateBadge = element("span", sourceStates[row.status] || row.status,
+      row.status === "found" ? "badge badge-ok" :
+      row.status === "review" ? "badge badge-warn" :
+      row.status === "blocked" || row.status === "unavailable" ? "badge badge-bad" : "badge badge-muted");
+    return tableRow([sourceLink(row.label, row.url), segmentNames[row.segment], stateBadge, localDate(row.last_checked)]);
+  })));
 }
 
 function filterMask(id, column, values) {
@@ -182,12 +231,17 @@ function offerStock(row) {
   return row.in_stock === true ? "В наличии" : row.in_stock === false ? "Нет в наличии" : "Наличие не указано";
 }
 
-function offerSource(row) {
-  const label = sourceLink(storeName(row.source), row.url);
-  if (!row.attributes?.sim_variant) return label;
-  const detail = element("div");
-  detail.append(label, element("div", row.attributes.sim_variant, "bar-stock"));
-  return detail;
+function stockBadge(row) {
+  return element("span", offerStock(row),
+    row.in_stock === true ? "badge badge-ok" : row.in_stock === false ? "badge badge-bad" : "badge badge-muted");
+}
+
+function offerSource(row, isBest) {
+  const box = element("div");
+  box.append(sourceLink(storeName(row.source), row.url));
+  if (isBest) box.append(element("span", "Лучшая цена", "badge badge-best"));
+  if (row.attributes?.sim_variant) box.append(element("div", row.attributes.sim_variant, "bar-meta"));
+  return box;
 }
 
 function renderPriceBars(offers, own, demo) {
@@ -215,14 +269,17 @@ function renderPriceBars(offers, own, demo) {
     const label = offer.source ? storeName(offer.source) : "Наша цена";
     const line = element("div", undefined, "bar-label");
     line.append(element("span", label), element("strong", money(offer.price_minor)));
-    const bar = element("meter");
-    bar.min = 0;
-    bar.max = largest;
-    bar.value = offer.price_minor;
-    bar.setAttribute("aria-label", label);
-    bar.className = offer.source == null ? "bar-own" : offer.in_stock === false ? "bar-unavailable" : "bar-shop";
-    item.append(line, bar);
-    if (offer.source != null) item.append(element("span", offerStock(offer), "bar-stock"));
+    const track = element("div", undefined, "bar-track");
+    const fill = element("div", undefined, "bar-fill " +
+      (offer.source == null ? "bar-own" : offer.in_stock === false ? "bar-unavailable" : "bar-shop"));
+    fill.style.width = Math.max(4, Math.round(100 * offer.price_minor / largest)) + "%";
+    track.append(fill);
+    item.append(line, track);
+    if (offer.source != null) {
+      const meta = element("div", undefined, "bar-meta");
+      meta.append(element("span", offerStock(offer)), comparePrice(offer.price_minor, own));
+      item.append(meta);
+    }
     chart.append(item);
   }
   root.replaceChildren(chart);
@@ -296,9 +353,9 @@ function renderSpecsHistory(history) {
     sourceLink(storeName(row.source), row.url),
     localDate(row.observed_at),
     money(row.price_minor, row.currency),
-    offerStock(row),
+    stockBadge(row),
     formatAttributes(row),
-  ]));
+  ], {2: "money"}));
   root.replaceChildren(table(["Источник", "Наблюдение", "Цена", "Наличие", "Характеристики и описание"], rows));
 }
 
@@ -312,35 +369,44 @@ function renderMarket() {
   const hasRetailRub = offers.some(row => isRetail(row) && row.currency === "RUB");
   const fixtureFallback = chosen === "all" && !hasRetailRub;
   const comparable = row => (isRetail(row) || chosen === "case_fixture" || (fixtureFallback && row.segment === "case_fixture")) && row.currency === "RUB";
-  const prices = offers.filter(row => comparable(row) && (row.in_stock === true || row.segment === "case_fixture"))
-    .map(row => row.price_minor);
+  const inStockComparable = offers.filter(row => comparable(row) && (row.in_stock === true || row.segment === "case_fixture"));
+  const prices = inStockComparable.map(row => row.price_minor);
   const lowest = prices.length ? Math.min(...prices) : null;
+  const bestOffer = lowest == null ? null : inStockComparable.find(row => row.price_minor === lowest);
+  const highest = prices.length ? Math.max(...prices) : null;
   const promos = offers.filter(row => row.discount_pct > 0 || row.promo);
+
   $("metrics").replaceChildren(...[
-    ["Наша цена", money(own)],
-    [chosen === "case_fixture" || fixtureFallback ? "Минимум в учебных данных" : "Минимум среди товаров в наличии", money(lowest)],
-    ["Минимум к нашей цене", comparePrice(lowest, own)],
-    ["Предложений с акциями", promos.length],
-  ].map(([label, value]) => {
+    ["Наша цена", money(own), own == null ? "Задайте цену выше для сравнения" : "Сохранена для SKU #" + productData.product.sku],
+    [chosen === "case_fixture" || fixtureFallback ? "Минимум в учебных данных" : "Минимум рынка (в наличии)", money(lowest),
+     bestOffer ? `Площадка: ${storeName(bestOffer.source)}` : "Нет подтверждённого наличия"],
+    ["Разница к нашей цене", comparePrice(lowest, own),
+     highest && lowest && highest > lowest ? `Разброс: ${money(lowest)} — ${money(highest)}` : "По актуальному срезу"],
+    ["Акции и охват", `${promos.length} / ${offers.length}`, "С промо-условиями из текущих предложений"],
+  ].map(([label, value, sub]) => {
     const card = element("div", undefined, "metric");
     const headline = element("strong");
     headline.append(value instanceof Node ? value : String(value));
-    card.append(element("p", label), headline);
+    card.append(element("p", label), headline, element("span", sub, "metric-sub"));
     return card;
   }));
+
   renderPromos(promos);
   renderPriceBars(offers.filter(comparable), own, chosen === "case_fixture" || fixtureFallback);
   const orderedSegments = ["b2c_ru", "reference", "crossborder_b2c", "telegram_promo", "telegram_price_list", "b2b_wholesale", "case_fixture"];
   offers.sort((a, b) => orderedSegments.indexOf(a.segment) - orderedSegments.indexOf(b.segment) ||
      (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
-  $("offers").replaceChildren(...offers.map(row => tableRow([
-    offerSource(row), segmentNames[row.segment] || row.segment,
-    money(row.price_minor, row.currency), money(row.old_price_minor, row.currency),
-    row.discount_pct == null ? "—" : row.discount_pct.toLocaleString("ru") + "%",
-    comparePrice(comparable(row) ? row.price_minor : null, own),
-    offerStock(row),
-    row.promo || "—", localDate(row.observed_at),
-  ], {2: "money"})));
+  $("offers").replaceChildren(...offers.map(row => {
+    const isBest = bestOffer && row.source === bestOffer.source && row.external_id === bestOffer.external_id;
+    return tableRow([
+      offerSource(row, isBest), segmentNames[row.segment] || row.segment,
+      money(row.price_minor, row.currency), money(row.old_price_minor, row.currency),
+      row.discount_pct == null ? "—" : row.discount_pct.toLocaleString("ru") + "%",
+      comparePrice(comparable(row) ? row.price_minor : null, own),
+      stockBadge(row),
+      row.promo || "—", localDate(row.observed_at),
+    ], {2: "money"}, isBest ? "row-best" : "");
+  }));
   if (!offers.length) {
     const row = tableRow(["Наблюдений для этого товара пока нет."]);
     row.firstChild.colSpan = 9;
@@ -362,11 +428,11 @@ function renderChart(points) {
     container.append(element("p", "За этот период наблюдений пока нет.", "empty"));
     return;
   }
-  const width = 640, height = 240, left = 83, right = 23, top = 18, bottom = 35;
+  const width = 660, height = 250, left = 84, right = 24, top = 18, bottom = 36;
   const times = points.map(item => Date.parse(item.observed_at));
   const prices = points.map(item => item.rub_minor);
   const minTime = Math.min(...times), maxTime = Math.max(...times);
-  const padding = Math.max((Math.max(...prices) - Math.min(...prices)) * .12, Math.min(...prices) * .007);
+  const padding = Math.max((Math.max(...prices) - Math.min(...prices)) * .14, Math.min(...prices) * .01);
   const min = Math.min(...prices) - padding, max = Math.max(...prices) + padding;
   const x = time => minTime === maxTime ? (width + left - right) / 2 :
     left + (time - minTime) * (width - left - right) / (maxTime - minTime);
@@ -381,13 +447,13 @@ function renderChart(points) {
   for (let tick = 0; tick <= 4; tick++) {
     const price = min + tick * (max - min) / 4;
     const pos = y(price);
-    svg.append(svgNode("line", {x1: left, x2: width - right, y1: pos, y2: pos, stroke: "#dce3ee"}),
-               svgNode("text", {x: left - 10, y: pos + 4, "text-anchor": "end", fill: "#53617b", "font-size": 13}, money(Math.round(price / 100) * 100)));
+    svg.append(svgNode("line", {x1: left, x2: width - right, y1: pos, y2: pos, stroke: "#e2e8f4", "stroke-dasharray": tick ? "4 3" : "none"}),
+               svgNode("text", {x: left - 10, y: pos + 4, "text-anchor": "end", fill: "#55647f", "font-size": 12}, money(Math.round(price / 100) * 100)));
   }
   for (const timestamp of new Set([minTime, maxTime])) {
     const label = new Intl.DateTimeFormat("ru", {dateStyle: "short", timeStyle: "short"}).format(timestamp);
     const anchor = minTime === maxTime ? "middle" : timestamp === minTime ? "start" : "end";
-    svg.append(svgNode("text", {x: x(timestamp), y: height - 14, "text-anchor": anchor, fill: "#53617b", "font-size": 13}, label));
+    svg.append(svgNode("text", {x: x(timestamp), y: height - 12, "text-anchor": anchor, fill: "#55647f", "font-size": 12}, label));
   }
   const groups = new Map();
   for (const point of points) {
@@ -396,15 +462,22 @@ function renderChart(points) {
     groups.get(id).push(point);
   }
   const legend = element("div", undefined, "legend");
+  const tooltip = element("p", "Наведите на точку, чтобы увидеть цену, площадку и время наблюдения.", "chart-tooltip");
   [...groups.values()].forEach((group, index) => {
     const color = palette[index % palette.length];
     const coords = group.map(point => [x(Date.parse(point.observed_at)), y(point.rub_minor)]);
-    if (coords.length > 1) svg.append(svgNode("polyline", {points: coords.map(pair => pair.join(",")).join(" "),
-      fill: "none", stroke: color, "stroke-width": 2.5, "stroke-linecap": "round", "stroke-linejoin": "round",
-      "stroke-dasharray": group[0].segment === "case_fixture" ? "5 4" : "none"}));
-    coords.forEach(([cx, cy], index) => {
-      const tip = storeName(group[index].source) + " · " + money(group[index].rub_minor) + " · " + localDate(group[index].observed_at);
-      const dot = svgNode("circle", {cx, cy, r: 4.5, fill: color, stroke: "#fff", "stroke-width": 1.5, tabindex: 0, "aria-label": tip});
+    if (coords.length > 1) {
+      const area = `${coords[0][0]},${height - bottom} ` + coords.map(pair => pair.join(",")).join(" ") + ` ${coords[coords.length - 1][0]},${height - bottom}`;
+      svg.append(svgNode("polygon", {points: area, fill: color, opacity: "0.07"}));
+      svg.append(svgNode("polyline", {
+        points: coords.map(pair => pair.join(",")).join(" "),
+        fill: "none", stroke: color, "stroke-width": 2.6, "stroke-linecap": "round", "stroke-linejoin": "round",
+        "stroke-dasharray": group[0].segment === "case_fixture" ? "5 4" : "none",
+      }));
+    }
+    coords.forEach(([cx, cy], idx) => {
+      const tip = storeName(group[idx].source) + " · " + money(group[idx].rub_minor) + " · " + localDate(group[idx].observed_at);
+      const dot = svgNode("circle", {cx, cy, r: 4.5, fill: color, stroke: "#fff", "stroke-width": 1.8, tabindex: 0, "aria-label": tip});
       dot.append(svgNode("title", {}, tip));
       for (const event of ["pointerenter", "focus"]) dot.addEventListener(event, () => { tooltip.textContent = tip; });
       svg.append(dot);
@@ -412,54 +485,109 @@ function renderChart(points) {
     const key = element("span", undefined, "legend-key");
     const marker = svgNode("svg", {viewBox: "0 0 12 12", "aria-hidden": "true"});
     marker.append(svgNode("circle", {cx: 6, cy: 6, r: 4, fill: color}));
-    key.append(marker, storeName(group[0].source) + (group[0].segment === "case_fixture" ? " · учебная витрина" : ""));
+    key.append(marker, storeName(group[0].source) + (group[0].segment === "case_fixture" ? " · витрина" : ""));
     legend.append(key);
   });
-  const tooltip = element("p", "Наведите на точку, чтобы увидеть цену и время.", "chart-tooltip");
   container.append(svg, legend, tooltip);
+}
+
+async function overview() {
+  const rows = await api("/api/summary");
+  const section = $("overview-content");
+  const withPrices = rows.filter(r => r.min_price_minor != null).length;
+  const totalSources = rows.reduce((acc, r) => acc + r.sources_count, 0);
+  const totalReview = rows.reduce((acc, r) => acc + r.review_count, 0);
+  const stats = element("div", undefined, "overview-stats");
+  for (const [label, val, sub] of [
+    ["Товаров в каталоге", String(rows.length), "Эталонный набор Ситилинка"],
+    ["SKU с ценами", `${withPrices} / ${rows.length}`, "Покрытие тестового набора"],
+    ["Всего связок «SKU × площадка»", String(totalSources), "Подтверждённые предложения"],
+    ["Ожидают проверки", String(totalReview), "Спорные конфигурации / цвета"],
+  ]) {
+    const card = element("div", undefined, "metric");
+    card.append(element("p", label), element("strong", val), element("span", sub, "metric-sub"));
+    stats.append(card);
+  }
+  const tableRows = rows.map(row => {
+    const tr = tableRow([
+      `#${row.sku}`,
+      element("span", categoryNames[row.category] || row.category, "badge badge-muted"),
+      `${row.brand} ${row.model}`,
+      String(row.sources_count),
+      money(row.min_price_minor),
+      row.best_source ? storeName(row.best_source) : "—",
+      money(row.max_price_minor),
+      money(row.own_price_minor),
+      comparePrice(row.min_price_minor, row.own_price_minor),
+      row.review_count ? element("span", String(row.review_count), "badge badge-warn") : element("span", "0", "badge badge-ok"),
+    ], {4: "money", 6: "money", 7: "money"}, "row-clickable");
+    tr.title = "Открыть товар в разделе «Рынок»";
+    tr.addEventListener("click", safe(async () => {
+      $("product").value = String(row.sku);
+      switchTab("market");
+      await selectProduct();
+    }));
+    return tr;
+  });
+  section.replaceChildren(
+    element("h2", "Сводная матрица по всем 14 эталонам"),
+    element("p", "Нажмите на любую строку, чтобы открыть детальную аналитику по товару.", "panel-sub"),
+    stats,
+    table(["SKU", "Категория", "Модель", "Площадок", "Мин. цена", "Лучший магазин", "Макс. цена", "Наша цена", "К нашей цене", "Проверка"], tableRows),
+  );
 }
 
 async function audit() {
   const data = await api("/api/audit");
   const section = $("audit-content");
-  section.replaceChildren(element("h2", "Последние запуски по источникам"),
+  section.replaceChildren(
+    element("h2", "Последние запуски по источникам"),
     table(["Старт", "Источник", "Статус", "Карточки", "Ошибки"], data.sources.map(row => tableRow([
-      localDate(row.started_at), storeName(row.source), row.status, row.offers, row.errors,
-    ]))), element("h2", "Ошибки сбора"),
+      localDate(row.started_at), storeName(row.source),
+      element("span", row.status, row.status === "ok" ? "badge badge-ok" : row.status === "failed" ? "badge badge-bad" : "badge badge-muted"),
+      row.offers, row.errors,
+    ]))),
+    element("h2", "Ошибки сбора"),
     table(["Время", "Источник", "Код", "Подробности"], data.errors.map(row => tableRow([
-      localDate(row.observed_at), storeName(row.source), row.code, row.detail,
-    ]))));
+      localDate(row.observed_at), storeName(row.source), element("span", row.code, "badge badge-bad"), row.detail,
+    ]))),
+  );
   if (data.pending_delivery) section.prepend(element("p", "Ожидают доставки в Kafka: " + data.pending_delivery));
 }
 
 async function review() {
   const data = await api("/api/review");
+  await refreshReviewBadge();
   const section = $("review-content");
   if (!data.length) {
     section.replaceChildren(element("p", "Очередь проверки пуста.", "empty"));
     return;
   }
-  section.replaceChildren(table(["Источник", "Карточка", "Кандидат", "Уверенность", "Решение"], data.map(row => {
-    const actions = element("div");
-    for (const [decision, label] of [["accepted", "Подтвердить"], ["rejected", "Отклонить"]]) {
-      const button = element("button", label);
-      button.type = "button";
-      button.addEventListener("click", async () => {
-        for (const control of actions.children) control.disabled = true;
-        try {
-          await api("/api/review", {method: "POST", headers: {"Content-Type": "application/json"},
-            body: JSON.stringify({source: row.source, external_id: row.external_id, sku: row.sku, decision})});
-          await review();
-        } catch (error) {
-          updateStatus(error.message);
-          for (const control of actions.children) control.disabled = false;
-        }
-      });
-      actions.append(button);
-    }
-    const label = [...$("product").options].find(option => option.value === String(row.sku))?.textContent;
-    return tableRow([storeName(row.source), row.name, label || row.sku, row.confidence, actions]);
-  })));
+  section.replaceChildren(
+    element("h2", "Спорные сопоставления (ручная модерация)"),
+    element("p", "Подтвердите совпадение с эталоном или отклоните карточку, если модель/цвет отличаются.", "panel-sub"),
+    table(["Источник", "Карточка", "Кандидат", "Причина", "Уверенность", "Решение"], data.map(row => {
+      const actions = element("div", undefined, "action-group");
+      for (const [decision, label, cls] of [["accepted", "Подтвердить", "btn-accept"], ["rejected", "Отклонить", "btn-reject"]]) {
+        const button = element("button", label, cls);
+        button.type = "button";
+        button.addEventListener("click", async () => {
+          for (const control of actions.children) control.disabled = true;
+          try {
+            await api("/api/review", {method: "POST", headers: {"Content-Type": "application/json"},
+              body: JSON.stringify({source: row.source, external_id: row.external_id, sku: row.sku, decision})});
+            await review();
+          } catch (error) {
+            updateStatus(error.message);
+            for (const control of actions.children) control.disabled = false;
+          }
+        });
+        actions.append(button);
+      }
+      const label = [...$("product").options].find(option => option.value === String(row.sku))?.textContent;
+      return tableRow([sourceLink(storeName(row.source), row.url), row.name, label || row.sku, row.match_method || "—", row.confidence, actions]);
+    })),
+  );
 }
 
 function safe(callback) {
@@ -471,13 +599,8 @@ function safe(callback) {
 
 document.querySelectorAll("nav button").forEach(button => button.addEventListener("click", safe(async () => {
   const selected = button.dataset.view;
-  for (const item of document.querySelectorAll("nav button")) {
-    $(item.dataset.view).hidden = selected !== item.dataset.view;
-    if (item === button) item.setAttribute("aria-current", "page");
-    else item.removeAttribute("aria-current");
-  }
-  $("page-title").textContent = selected === "market" ? "Мониторинг цен" : button.textContent;
-  await {market: selectProduct, audit, review}[selected]();
+  switchTab(selected);
+  await {market: selectProduct, overview, audit, review}[selected]();
 })));
 
 $("product").addEventListener("change", safe(selectProduct));
@@ -538,6 +661,7 @@ $("collect").addEventListener("click", safe(async () => {
     const result = await api(`/api/collect?sku=${sku}&run_id=${run}`, {method: "POST"});
     if ($("product").value !== sku) return;
     await selectProduct();
+    await refreshReviewBadge();
     const message = {ok: "Наблюдения обновлены.", partial: "Сбор частично успешен. Подробности в журнале.",
       failed: "Сбор завершился с ошибками. Подробности в журнале."}[result.status] || "Запуск зарегистрирован.";
     updateStatus(message + (result.delivery === "pending" ? " События ожидают отправки в Kafka." : ""));
@@ -554,8 +678,8 @@ safe(async () => {
   Object.entries(sources.web).forEach(([id, parts]) => sourceNames[id] = parts[0]);
   Object.keys(sources.telegram).forEach(id => sourceNames["telegram_" + id] = "@" + id);
   supersetOrigin = sources.superset_origin;
-  $("product").replaceChildren(...catalog.map(item => new Option(item.brand + " " + item.model, item.sku)));
+  $("product").replaceChildren(...catalog.map(item => new Option(`#${item.sku} · ${item.brand} ${item.model}`, item.sku)));
   const requested = new URLSearchParams(location.search).get("sku");
   if (catalog.some(item => String(item.sku) === requested)) $("product").value = requested;
-  await selectProduct();
+  await Promise.all([selectProduct(), refreshReviewBadge()]);
 })();

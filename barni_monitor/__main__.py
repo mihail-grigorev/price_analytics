@@ -9,6 +9,7 @@ from .api import content_policy, dispatch
 from .collect import collect, flush_outbox
 from .domain import dumps
 from .sources import import_case
+from .store import migrate_sqlite
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -63,6 +64,8 @@ def main():
     job.add_argument("--sku", type=int)
     job.add_argument("--run-id")
     actions.add_parser("flush")
+    migrator = actions.add_parser("migrate-sqlite")
+    migrator.add_argument("--path")
     server = actions.add_parser("serve")
     server.add_argument("--port", type=int, default=8080)
     server.add_argument("--interval-minutes", type=float, default=0)
@@ -77,6 +80,9 @@ def main():
         status = flush_outbox()
         print(status)
         return int(status == "pending")
+    elif args.action == "migrate-sqlite":
+        print(dumps(migrate_sqlite(args.path)))
+        return 0
     else:
         from threading import Event
         stop = Event()

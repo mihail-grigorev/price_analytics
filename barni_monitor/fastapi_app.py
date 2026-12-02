@@ -10,12 +10,14 @@ from starlette.concurrency import run_in_threadpool
 
 from .api import content_policy, dispatch
 from .collect import collect, flush_outbox
+from .store import migrate_sqlite
 
 log = logging.getLogger(__name__)
 
 
 @asynccontextmanager
 async def lifespan(_):
+    migrate_sqlite(only_if_empty=True)
     scheduler = BackgroundScheduler(timezone="UTC")
     interval = float(os.getenv("COLLECT_INTERVAL_MINUTES", "720"))
     if interval > 0:
@@ -42,7 +44,9 @@ app = FastAPI(title="MerlionTech price monitor", lifespan=lifespan)
 @app.get("/api/product/{sku}")
 @app.get("/api/run/{run_id}")
 @app.get("/api/audit")
+@app.get("/api/summary")
 @app.get("/api/coverage.csv")
+@app.get("/api/matching-matrix.csv")
 @app.get("/api/review")
 @app.post("/api/review")
 @app.post("/api/collect")

@@ -3,12 +3,12 @@ import argparse
 import asyncio
 import json
 import os
-import sqlite3
 
 from .collect import kafka_publisher, publish
 from .domain import digest, normalize, now
 from .network import ai_offers
-from .sources import RUNTIME, TELEGRAM
+from .sources import TELEGRAM
+from .store import connection
 
 
 async def listen():
@@ -64,9 +64,6 @@ async def alerts():
                          "group.id": "barni-telegram-bot", "enable.auto.commit": False,
                          "auto.offset.reset": "latest"})
     consumer.subscribe(["alerts.price_drop"])
-    RUNTIME.mkdir(parents=True, exist_ok=True)
-    db = sqlite3.connect(RUNTIME / "alerts.db")
-    db.execute("CREATE TABLE IF NOT EXISTS sent (id TEXT PRIMARY KEY)")
     try:
         async with Bot(os.environ["TG_BOT_TOKEN"]).context() as bot:
             while True:
@@ -76,18 +73,19 @@ async def alerts():
                 if message.error():
                     raise RuntimeError(str(message.error()))
                 item = json.loads(message.value())
-                if not db.execute("SELECT id FROM sent WHERE id=?", (item["alert_id"],)).fetchone():
+                with connection() as db:
+                    already_sent = db.execute("SELECT id FROM sent_alerts WHERE id=%s", (item["alert_id"],)).fetchone()
+                if not already_sent:
                     await bot.send_message(
                         chat_id=int(os.environ["TG_CHAT_ID"]),
                         text=f"{item['name']}\n{item['source']}: "
                              f"{item['previous_minor'] / 100:.2f} → {item['price_minor'] / 100:.2f} "
                              f"{item['currency']}\n{item['url']}",
                     )
-                    db.execute("INSERT INTO sent VALUES (?)", (item["alert_id"],))
-                    db.commit()
+                    with connection() as db:
+                        db.execute("INSERT INTO sent_alerts (id) VALUES (%s) ON CONFLICT (id) DO NOTHING", (item["alert_id"],))
                 consumer.commit(message=message, asynchronous=False)
     finally:
-        db.close()
         consumer.close()
 
 

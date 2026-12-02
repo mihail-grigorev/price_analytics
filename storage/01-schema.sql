@@ -62,7 +62,7 @@ FROM barni.price_history
 WHERE status IN ('auto', 'accepted') AND sku IS NOT NULL
 GROUP BY sku, source, external_id;
 
-CREATE VIEW IF NOT EXISTS barni.bi_current AS
+CREATE OR REPLACE VIEW barni.bi_current AS
 SELECT sku, source, external_id, JSONExtractString(record, 'name') AS name,
        JSONExtractString(record, 'segment') AS segment, JSONExtractString(record, 'currency') AS currency,
        JSONExtractInt(record, 'price_minor') / 100 AS price,
@@ -79,7 +79,7 @@ FROM (
     FROM barni.current_states GROUP BY sku, source, external_id
 );
 
-CREATE VIEW IF NOT EXISTS barni.bi_history AS
+CREATE OR REPLACE VIEW barni.bi_history AS
 SELECT assumeNotNull(sku) AS sku, source, external_id, concat(source, ' / ', external_id) AS offer,
        name, segment, currency, price_minor / 100 AS price, old_price_minor / 100 AS old_price,
        rub_minor / 100 AS price_rub, discount_pct, in_stock, promo,

@@ -8,58 +8,153 @@
   <script src="/app.js" defer></script>
 </head>
 <body>
-  <header class="top"><div class="shell top-inner">
-    <strong>Merlion<span>Tech</span></strong>
-    <nav aria-label="Разделы"><button type="button" data-view="market" aria-current="page">Рынок</button><button type="button" data-view="audit">Журнал сбора</button><button type="button" data-view="review">Проверка матчей</button></nav>
-  </div></header>
+  <header class="top">
+    <div class="shell top-inner">
+      <div class="brand">
+        <strong>Merlion<span>Tech</span></strong>
+        <span class="brand-tag">Price Intelligence · PostgreSQL</span>
+      </div>
+      <nav aria-label="Разделы">
+        <button type="button" data-view="market" aria-current="page">Рынок</button>
+        <button type="button" data-view="overview">Сводка 14 SKU</button>
+        <button type="button" data-view="audit">Журнал сбора</button>
+        <button type="button" data-view="review">Проверка матчей <span id="review-badge" class="nav-badge" hidden></span></button>
+      </nav>
+    </div>
+  </header>
+
   <main class="shell">
-    <div class="heading"><div><h1 id="page-title">Мониторинг цен</h1></div><a class="secondary" href="/api/coverage.csv" download="coverage.csv">Скачать матрицу CSV</a></div>
+    <div class="heading">
+      <div>
+        <h1 id="page-title">Мониторинг цен</h1>
+        <p class="heading-sub">Аналитика цен конкурентов, промо-акций, наличия и нормализованных характеристик</p>
+      </div>
+      <div class="heading-actions">
+        <a class="secondary" href="/api/matching-matrix.csv" download="matching_full.csv">Полная матрица CSV</a>
+        <a class="secondary" href="/api/coverage.csv" download="coverage.csv">Матрица кейса CSV</a>
+      </div>
+    </div>
+
     <p id="status" role="status" aria-live="polite"></p>
+
     <section id="market">
-      <div class="controls"><div><label for="product">Товар тестового набора</label><select id="product"></select></div><div><label for="segment">Сегмент</label><select id="segment"></select></div><button id="collect" class="primary" type="button">Найти цены и акции</button></div>
-      <p class="product-name" id="product-name"></p>
-      <p class="market-freshness" id="market-freshness"></p>
-      <p class="market-freshness" id="offer-coverage"></p>
+      <div class="controls">
+        <div>
+          <label for="product">Товар тестового набора</label>
+          <select id="product"></select>
+        </div>
+        <div>
+          <label for="segment">Сегмент</label>
+          <select id="segment"></select>
+        </div>
+        <button id="collect" class="primary" type="button">Найти цены и акции</button>
+      </div>
+
+      <div class="product-hero">
+        <p class="product-name" id="product-name"></p>
+        <div class="spec-pills" id="normalized-specs"></div>
+        <div class="freshness-row">
+          <p class="market-freshness" id="market-freshness"></p>
+          <p class="market-freshness" id="offer-coverage"></p>
+        </div>
+      </div>
+
       <section class="panel price-basis" aria-label="Наша цена">
         <form id="own-price-form">
-          <div class="price-field"><label for="own-price">Наша цена, ₽</label>
-            <input id="own-price" type="text" inputmode="decimal" maxlength="24" placeholder="Например, 95 000" aria-describedby="price-note" disabled></div>
+          <div class="price-field">
+            <label for="own-price">Наша цена, ₽</label>
+            <input id="own-price" type="text" inputmode="decimal" maxlength="24" placeholder="Например, 95 000" aria-describedby="price-note" disabled>
+          </div>
           <button type="submit" id="own-price-save" disabled>Сохранить</button>
         </form>
         <p id="price-note" role="status">Введите цену, чтобы увидеть сравнение. Цена сохраняется отдельно для каждого товара.</p>
       </section>
+
       <div class="metrics" id="metrics"></div>
+
       <div class="market-charts">
         <section class="panel snapshot-panel">
-          <div class="panel-head"><h2>Срез цен</h2><span class="chart-unit">₽</span></div>
+          <div class="panel-head">
+            <div><h2>Срез цен по площадкам</h2><p class="panel-sub">Сравнение минимальных предложений</p></div>
+            <span class="chart-unit">₽</span>
+          </div>
           <div id="price-bars"></div>
         </section>
         <section class="panel trend-panel" id="local-chart">
-          <div class="panel-head"><div><h2>Динамика цен</h2><p id="history-note"></p></div>
+          <div class="panel-head">
+            <div><h2>Динамика цен</h2><p id="history-note"></p></div>
             <label for="history-range" class="sr-only">Период графика</label>
-            <select id="history-range"><option value="7">7 дней</option><option value="30">30 дней</option><option value="all" selected>Всё время</option></select>
+            <select id="history-range">
+              <option value="7">7 дней</option>
+              <option value="30">30 дней</option>
+              <option value="all" selected>Всё время</option>
+            </select>
           </div>
           <div id="chart"></div>
         </section>
       </div>
+
       <section class="panel">
-        <div class="panel-head"><h2>Акции и условия конкурентов</h2><span id="promo-count"></span></div>
+        <div class="panel-head">
+          <div><h2>Акции и условия конкурентов</h2><p class="panel-sub">Промокоды, прямые скидки, Trade-in и спеццены</p></div>
+          <span id="promo-count" class="pill-count"></span>
+        </div>
         <div id="promo-cards" class="promo-grid"></div>
       </section>
-      <section class="panel"><div class="panel-head"><h2>Сравнение с нашей ценой</h2></div><div class="scroll"><table><thead><tr><th>Источник</th><th>Тип данных</th><th>Цена</th><th>До скидки</th><th>Скидка</th><th>К нашей цене</th><th>Наличие</th><th>Промо и условия</th><th>Наблюдение</th></tr></thead><tbody id="offers"></tbody></table></div></section>
-      <section class="panel"><div class="panel-head"><h2>Характеристики и история изменений</h2><span id="specs-count" class="chart-unit"></span></div><div id="specs-history"></div></section>
+
       <section class="panel">
-        <details id="source-details"><summary>Статус проверки источников <span id="source-count"></span></summary>
+        <div class="panel-head">
+          <div><h2>Сравнение с нашей ценой</h2><p class="panel-sub">Все актуальные подтверждённые предложения</p></div>
+        </div>
+        <div class="scroll">
+          <table>
+            <thead>
+              <tr>
+                <th>Источник</th><th>Тип данных</th><th>Цена</th><th>До скидки</th>
+                <th>Скидка</th><th>К нашей цене</th><th>Наличие</th><th>Промо и условия</th><th>Наблюдение</th>
+              </tr>
+            </thead>
+            <tbody id="offers"></tbody>
+          </table>
+        </div>
+      </section>
+
+      <section class="panel">
+        <div class="panel-head">
+          <div><h2>Характеристики и история изменений</h2><p class="panel-sub">Нормализованные и исходные атрибуты из карточек</p></div>
+          <span id="specs-count" class="chart-unit"></span>
+        </div>
+        <div id="specs-history"></div>
+      </section>
+
+      <section class="panel">
+        <details id="source-details">
+          <summary>Статус проверки источников <span id="source-count"></span></summary>
           <div id="source-coverage"></div>
         </details>
       </section>
+
       <section class="panel" id="bi-panel" hidden>
-        <div class="panel-head"><h2>Графики Superset</h2><div class="bi-actions"><button type="button" id="bi-refresh">Обновить графики</button><a id="bi-link" target="_blank" rel="noopener">Открыть в отдельной вкладке</a></div></div>
+        <div class="panel-head">
+          <div><h2>BI-аналитика Superset</h2><p class="panel-sub">Интерактивные графики и витрины ClickHouse</p></div>
+          <div class="bi-actions">
+            <button type="button" id="bi-refresh">Обновить графики</button>
+            <a class="secondary" id="bi-link" target="_blank" rel="noopener">Открыть в отдельной вкладке</a>
+          </div>
+        </div>
         <iframe id="bi-frame" title="История и сравнение цен в Superset" loading="lazy"></iframe>
       </section>
     </section>
-    <section id="audit" hidden><div class="panel" id="audit-content"></div></section>
-    <section id="review" hidden><div class="panel" id="review-content"></div></section>
+
+    <section id="overview" hidden>
+      <div class="panel" id="overview-content"></div>
+    </section>
+    <section id="audit" hidden>
+      <div class="panel" id="audit-content"></div>
+    </section>
+    <section id="review" hidden>
+      <div class="panel" id="review-content"></div>
+    </section>
   </main>
 </body>
 </html>

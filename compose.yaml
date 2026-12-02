@@ -1,5 +1,20 @@
 name: barni-monitor
 services:
+  postgres:
+    image: postgres:16-alpine
+    environment:
+      POSTGRES_DB: barni
+      POSTGRES_USER: barni
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-barni-demo}
+    volumes:
+      - postgres-data:/var/lib/postgresql/data
+    ports:
+      - "127.0.0.1:${POSTGRES_PORT:-18432}:5432"
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U barni -d barni"]
+      interval: 5s
+      timeout: 5s
+      retries: 12
   kafka:
     image: apache/kafka:3.9.1
     environment:
@@ -58,6 +73,7 @@ services:
     command: ["uvicorn", "barni_monitor.fastapi_app:app", "--host", "0.0.0.0", "--port", "8080"]
     environment: &runtime
       BARNI_RUNTIME: /runtime
+      DATABASE_URL: postgresql://barni:${POSTGRES_PASSWORD:-barni-demo}@postgres:5432/barni
       KAFKA_BOOTSTRAP: kafka:9092
       ENABLE_EXTERNAL_SOURCES: ${ENABLE_EXTERNAL_SOURCES:-1}
       BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
@@ -68,17 +84,20 @@ services:
     volumes:
       - ./runtime:/runtime
     depends_on:
+      postgres: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
     ports:
       - "127.0.0.1:${API_PORT:-18080}:8080"
   spark:
     build: {context: ".", target: spark}
     environment:
+      DATABASE_URL: postgresql://barni:${POSTGRES_PASSWORD:-barni-demo}@postgres:5432/barni
       KAFKA_BOOTSTRAP: kafka:9092
       SPARK_STATE: /state
     volumes:
       - spark-state:/state
     depends_on:
+      postgres: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
   superset:
     build: {context: ./bi}
@@ -106,6 +125,7 @@ services:
     volumes:
       - ./runtime:/runtime
     depends_on:
+      postgres: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
   bot:
     profiles: [telegram]
@@ -118,8 +138,10 @@ services:
     volumes:
       - ./runtime:/runtime
     depends_on:
+      postgres: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
 volumes:
+  postgres-data:
   kafka-data:
   clickhouse-data:
   spark-state:

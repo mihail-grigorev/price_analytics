@@ -18,6 +18,32 @@ CATALOG = json.loads(Path(__file__).with_name("catalog.json").read_text(encoding
 BY_SKU = {row["sku"]: row for row in CATALOG}
 UNITS = re.compile(r"(\d+)\s*(тб|tb|гб|gb)(?![a-zа-я])", flags=re.I)
 BRAND_ALIASES = {"bloody": "a4tech", "a4tech bloody": "a4tech"}
+GUARD_SYNONYMS = {
+    "черн": ("черн", "black"),
+    "графит": ("графит", "graphite", "iron gray", "iron grey", "space gray", "space grey"),
+    "бургунди": ("бургунди", "burgundy", "бордов"),
+    "серебр": ("серебр", "silver"),
+    "сер": ("сер", "gray", "grey"),
+}
+COLOR_CANONICAL = (
+    ("бургунди", ("бургунд", "burgundy", "бордов")),
+    ("графит", ("графит", "graphite", "iron gray", "iron grey", "space gray", "space grey")),
+    ("чёрный", ("черн", "black")),
+    ("серебристый", ("серебр", "silver")),
+    ("серый", ("серый", "серая", "серое", "gray", "grey")),
+    ("синий", ("синий", "синяя", "blue")),
+    ("зелёный", ("зелен", "green")),
+)
+
+
+def utc_timestamp(value):
+    """Normalize an ISO-8601 timestamp string to canonical UTC millisecond precision."""
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("Missing observed_at timestamp")
+    parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc).isoformat(timespec="milliseconds")
 
 
 def now():
@@ -57,11 +83,48 @@ def brand_matches(offer_brand, name, target_brand):
 
 
 def guards_match(product, attributes):
-    return all(
-        contains(normalized(guard), attributes) if any(ch.isdigit() for ch in guard)
-        else normalized(guard) in attributes
-        for guard in product["guards"]
-    )
+    for guard in product["guards"]:
+        key = normalized(guard)
+        variants = GUARD_SYNONYMS.get(key, (key,))
+        matched = any(
+            contains(variant, attributes) if any(ch.isdigit() for ch in variant) or " " in variant
+            else variant in attributes
+            for variant in variants
+        )
+        if not matched:
+            return False
+    return True
+
+
+def extract_normalized_specs(offer):
+    """Extract canonical normalized specification fields from name, description, and attributes."""
+    fields = offer.get("attributes") or {}
+    text = normalized(" ".join(str(part or "") for part in (
+        offer.get("name"), offer.get("description"), fields.get("color"), fields.get("colorName"),
+        fields.get("capacity"), fields.get("config"), fields.get("memoryShort"), fields.get("cpu"),
+        fields.get("ram"), fields.get("ssd"), json.dumps(fields.get("additionalProperty"), ensure_ascii=False),
+    )))
+    specs = {"normalized_name": normalized(offer.get("name"))}
+    if offer.get("brand"):
+        raw_brand = normalized(offer["brand"])
+        specs["brand"] = BRAND_ALIASES.get(raw_brand, raw_brand)
+    if mem := re.search(r"\b(\d{1,2}/\d{2,4}\s*gb)\b", text):
+        specs["memory_config"] = mem.group(1)
+    if storages := [int(m) for m in re.findall(r"\b(\d+)\s*gb\b", text)]:
+        specs["storage_gb"] = max(storages)
+        if len(storages) >= 2 and min(storages) <= 64 and max(storages) >= 128:
+            specs["ram_gb"] = min(storages)
+    for label, stems in COLOR_CANONICAL:
+        if any(stem in text for stem in stems):
+            specs["color"] = label
+            break
+    if dpi := re.search(r"\b(\d{3,5})\s*dpi\b", text):
+        specs["dpi"] = int(dpi.group(1))
+    if fields.get("cpu"):
+        specs["cpu"] = str(fields["cpu"]).strip()
+    if fields.get("sim_variant"):
+        specs["sim"] = str(fields["sim_variant"]).strip()
+    return specs
 
 
 def match_offer(offer, catalog=CATALOG):
@@ -86,12 +149,20 @@ def match_offer(offer, catalog=CATALOG):
             continue
         model = normalized(product["model"])
         model_parts = model.split()
+        compact_model = model.replace(" ", "")
+        compact_identity = identity.replace(" ", "")
         split_model_match = (
             len(model_parts) == 2
             and all(any(ch.isdigit() for ch in part) for part in model_parts)
             and all(contains(part, identity) for part in model_parts)
         )
-        if contains(model, identity) or split_model_match:
+        compact_match = (
+            len(model_parts) >= 2
+            and len(compact_model) >= 5
+            and any(ch.isdigit() for ch in compact_model)
+            and compact_model in compact_identity
+        )
+        if contains(model, identity) or split_model_match or compact_match:
             if guards_match(product, attributes):
                 return product["sku"], "auto", "model_and_attributes", 1.0
             candidates.append((0.79, product["sku"], "missing_or_conflicting_attributes"))
@@ -153,12 +224,13 @@ def normalize(raw, catalog=CATALOG):
         "promo": raw.get("promo") or "", "description": raw.get("description"),
         "segment": raw["segment"], "attributes": raw.get("attributes") or {},
         "url": raw["url"], "method": raw["method"],
-        "observed_at": raw["observed_at"], "run_id": raw["run_id"],
+        "observed_at": utc_timestamp(raw["observed_at"]), "run_id": raw["run_id"],
     }
+    offer["normalized_specs"] = extract_normalized_specs(offer)
     sku, status, match_method, score = match_offer(offer, catalog)
     offer.update(sku=sku, status=status, match_method=match_method, confidence=score)
     offer["event_id"] = digest(offer["source"], offer["external_id"], raw.get("event_run_id") or offer["run_id"])
-    offer["discount_pct"] = round(100 * (old - price) / old, 2) if old else None
+    offer["discount_pct"] = round(100 * (old - price) / old, 2) if old and old > price else None
     fx = raw.get("fx") or {}
     rate = Decimal(1) if currency == "RUB" else Decimal(str(fx.get("rate", "0")))
     offer["rub_minor"] = int((price * rate).quantize(Decimal(1), rounding=ROUND_HALF_UP)) if rate > 0 else None

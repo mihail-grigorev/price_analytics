@@ -1,11 +1,11 @@
 """Spark Kafka stream, with deterministic keys for replay-safe sinks."""
 import json
 import os
-import sqlite3
 from pathlib import Path
 
 from barni_monitor.collect import kafka_publisher
 from barni_monitor.domain import CATALOG, digest, dumps, normalize, now
+from barni_monitor.store import connection
 
 BOOTSTRAP = os.getenv("KAFKA_BOOTSTRAP", "kafka:9092")
 STATE = Path(os.getenv("SPARK_STATE", "./runtime/spark"))
@@ -37,16 +37,17 @@ def price_alert(db, offer):
         return None
     key = (offer["source"], offer["external_id"], offer["sku"], offer["currency"])
     previous = db.execute("""SELECT observed_at, price FROM price_state WHERE
-        source=? AND external_id=? AND sku=? AND currency=?""", key).fetchone()
-    if previous and offer["observed_at"] <= previous[0]:
+        source=%s AND external_id=%s AND sku=%s AND currency=%s""", key).fetchone()
+    if previous and offer["observed_at"] <= previous["observed_at"]:
         return None
-    db.execute("""INSERT INTO price_state VALUES (?, ?, ?, ?, ?, ?)
+    db.execute("""INSERT INTO price_state (source, external_id, sku, currency, observed_at, price)
+      VALUES (%s, %s, %s, %s, %s, %s)
       ON CONFLICT(source, external_id, sku, currency) DO UPDATE SET
-      observed_at=excluded.observed_at, price=excluded.price""",
+      observed_at=EXCLUDED.observed_at, price=EXCLUDED.price""",
         (*key, offer["observed_at"], offer["price_minor"]))
-    if previous and offer["price_minor"] * 100 < previous[1] * 95:
+    if previous and offer["price_minor"] * 100 < previous["price"] * 95:
         return offer | {"alert_id": digest("price_drop", offer["event_id"]),
-                        "previous_minor": previous[1]}
+                        "previous_minor": previous["price"]}
 
 
 def main():
@@ -66,22 +67,15 @@ def main():
                              on_delivery=lambda error, _: errors.append(error) if error else None)
             producer.poll(0)
 
-        db = sqlite3.connect(STATE / "alert_state.db")
-        try:
-            with db:
-                db.execute("""CREATE TABLE IF NOT EXISTS price_state (
-                  source TEXT, external_id TEXT, sku INTEGER, currency TEXT, observed_at TEXT, price INTEGER,
-                  PRIMARY KEY(source, external_id, sku, currency))""")
-                enriched = batch.orderBy("timestamp", "partition", "offset").rdd.mapPartitions(
-                    lambda rows: enrich_partition(rows, reference.value))
-                for topic, key, event in enriched.toLocalIterator():
-                    send(topic, key, event)
-                    if topic == "prices.enriched" and (alert := price_alert(db, event)):
-                        send("alerts.price_drop", alert["alert_id"], alert)
-                if producer.flush(30) or errors:
-                    raise RuntimeError(f"Kafka batch delivery failed: {errors}")
-        finally:
-            db.close()
+        with connection() as db:
+            enriched = batch.orderBy("timestamp", "partition", "offset").rdd.mapPartitions(
+                lambda rows: enrich_partition(rows, reference.value))
+            for topic, key, event in enriched.toLocalIterator():
+                send(topic, key, event)
+                if topic == "prices.enriched" and (alert := price_alert(db, event)):
+                    send("alerts.price_drop", alert["alert_id"], alert)
+            if producer.flush(30) or errors:
+                raise RuntimeError(f"Kafka batch delivery failed: {errors}")
 
     raw = spark.readStream.format("kafka").option(
         "kafka.bootstrap.servers", BOOTSTRAP).option("subscribe", "prices.raw").option(

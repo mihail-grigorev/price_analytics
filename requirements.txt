@@ -5,6 +5,7 @@ confluent-kafka==2.10.0
 fastapi==0.115.12
 httpx==0.28.1
 playwright==1.51.0
+psycopg[binary]==3.2.6
 pydantic==2.11.4
 rapidfuzz==3.13.0
 Telethon==1.40.0

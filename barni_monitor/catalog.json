@@ -72,6 +72,10 @@
     "category": "phones",
     "brand": "TECNO",
     "model": "Camon 50",
+    "forbidden": [
+      "pro",
+      "premier"
+    ],
     "guards": [
       "12/256 gb",
       "черн"
@@ -120,8 +124,7 @@
     "brand": "Genius",
     "model": "NX-9000BT V2",
     "guards": [
-      "графит",
-      "черн"
+      "графит"
     ],
     "name": "Мышь беспроводная Genius NX-9000BT V2, Bluetooth, оптическая, 1600 dpi, графитовая и чёрная."
   },

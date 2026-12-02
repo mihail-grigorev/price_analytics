@@ -1,4 +1,5 @@
 from collections import Counter
+from contextlib import contextmanager
 from datetime import datetime, timezone
 from importlib.util import find_spec
 import os
@@ -6,16 +7,27 @@ from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from uuid import uuid4
 
 from barni_monitor import collect as jobs, sources, store
 from barni_monitor.api import dispatch
-from barni_monitor.domain import amount, match_offer
+from barni_monitor.domain import amount, match_offer, normalize
 from barni_monitor.network import biggeek_price_details, case_iphone_details, web_offers
 from barni_monitor.public_promos import parse_public_promos
 from barni_monitor.sources import FIXTURES, SourceError, StructuredHTML, check_url, structured_offers
 from barni_monitor.stream import price_alert
 
 FIXTURE_DIR = sources.FIXTURE_DIR
+
+
+@contextmanager
+def isolated_pg_schema():
+    schema = f"test_{uuid4().hex}"
+    with patch.dict(os.environ, {"BARNI_PG_SCHEMA": schema}):
+        try:
+            yield schema
+        finally:
+            store.drop_schema(schema)
 
 
 class DomainTest(unittest.TestCase):
@@ -46,7 +58,7 @@ class DomainTest(unittest.TestCase):
         raw = {"external_id": "alt", "name": "Acer AG14-I71M-53GM", "price": "78560",
                "currency": "RUB", "url": alternative["url"], "method": "test", "segment": "b2c_ru"}
         for code, expected in (("ERR_DATA_NOT_FOUND", "partial"), ("ERR_ROBOTS", "failed")):
-            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder, \
+            with self.subTest(code=code), tempfile.TemporaryDirectory() as folder, isolated_pg_schema(), \
                     patch.object(store, "RUNTIME", Path(folder)), patch.dict(os.environ, {"KAFKA_BOOTSTRAP": ""}), \
                     patch.object(jobs, "discovery_items", return_value=[broken]), \
                     patch.object(jobs, "search_items", return_value=[alternative]) as lookup, \
@@ -78,7 +90,7 @@ class DomainTest(unittest.TestCase):
         self.assertEqual(web_offers(body.replace('content="78560"', 'content="0"'), *arguments)[1], [])
 
     def test_own_price_is_validated_persisted_and_scoped_by_sku(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)):
+        with tempfile.TemporaryDirectory() as folder, isolated_pg_schema(), patch.object(store, "RUNTIME", Path(folder)):
             self.assertIsNone(dispatch("GET", "/api/product/5")[2]["own_price"])
             status, _, reply = dispatch("POST", "/api/own-price/5", body={"price": "95000,50"})
             self.assertEqual(status, 200)
@@ -159,7 +171,7 @@ class DomainTest(unittest.TestCase):
         self.assertEqual(match_offer(wrong_ram)[:3], (1, "needs_review", "missing_or_conflicting_attributes"))
 
     def test_operator_review_can_be_revised_and_updates_product_view(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)), \
+        with tempfile.TemporaryDirectory() as folder, isolated_pg_schema(), patch.object(store, "RUNTIME", Path(folder)), \
                 patch.object(jobs, "FIXTURE_DIR", Path(folder)), patch.dict(os.environ, {"KAFKA_BOOTSTRAP": ""}):
             (Path(folder) / "klava_shop.html").write_text(
                 '<script>const PRODUCTS=[{id:"k-rev",brand:"A4TECH",name:"A4TECH Bloody MS98",price:7290}];</script>',
@@ -212,22 +224,17 @@ class DomainTest(unittest.TestCase):
         self.assertEqual([row["name"] for row in rows], ["Target"])
 
     def test_alert_threshold_and_repeated_message(self):
-        import sqlite3
-        db = sqlite3.connect(":memory:")
-        self.addCleanup(db.close)
-        db.execute("""CREATE TABLE price_state (
-            source TEXT, external_id TEXT, sku INT, currency TEXT, observed_at TEXT, price INT,
-            PRIMARY KEY(source, external_id, sku, currency))""")
-        base = {"source": "store", "external_id": "id", "sku": 1, "currency": "RUB",
-                "status": "auto", "segment": "b2c_ru", "in_stock": True}
-        self.assertIsNone(price_alert(db, base | {"observed_at": "1", "price_minor": 10000}))
-        self.assertIsNone(price_alert(db, base | {"observed_at": "2", "price_minor": 9500}))
-        next_offer = base | {"observed_at": "3", "price_minor": 8999, "event_id": "third"}
-        self.assertEqual(price_alert(db, next_offer)["previous_minor"], 9500)
-        self.assertIsNone(price_alert(db, next_offer))
+        with isolated_pg_schema(), store.connection() as db:
+            base = {"source": "store", "external_id": "id", "sku": 1, "currency": "RUB",
+                    "status": "auto", "segment": "b2c_ru", "in_stock": True}
+            self.assertIsNone(price_alert(db, base | {"observed_at": "1", "price_minor": 10000}))
+            self.assertIsNone(price_alert(db, base | {"observed_at": "2", "price_minor": 9500}))
+            next_offer = base | {"observed_at": "3", "price_minor": 8999, "event_id": "third"}
+            self.assertEqual(price_alert(db, next_offer)["previous_minor"], 9500)
+            self.assertIsNone(price_alert(db, next_offer))
 
     def test_unavailable_source_does_not_stop_next_source(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)), \
+        with tempfile.TemporaryDirectory() as folder, isolated_pg_schema(), patch.object(store, "RUNTIME", Path(folder)), \
                 patch.object(jobs, "FIXTURE_DIR", Path(folder)), patch.dict(os.environ, {"KAFKA_BOOTSTRAP": ""}):
             (Path(folder) / "klava_shop.html").write_text("""
               <script>const PRODUCTS = [{id:'k1',name:'NUPHY AIR75-TW1-F',price:11990}];</script>
@@ -239,7 +246,7 @@ class DomainTest(unittest.TestCase):
 
     def test_broker_failure_leaves_durable_outbox(self):
         producer = object()
-        with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)):
+        with tempfile.TemporaryDirectory() as folder, isolated_pg_schema(), patch.object(store, "RUNTIME", Path(folder)):
             with store.connection() as db:
                 jobs.enqueue(db, producer, "prices.raw", "key", {"source": "test"})
             with patch.object(jobs, "publish", side_effect=RuntimeError("unavailable")):
@@ -254,7 +261,7 @@ class DomainTest(unittest.TestCase):
 @unittest.skipUnless(all((FIXTURE_DIR / f"{key}.html").exists() for key in FIXTURES), "import the case ZIP first")
 class FixtureIntegrationTest(unittest.TestCase):
     def test_five_sources_catalog_coverage_idempotency_and_history(self):
-        with tempfile.TemporaryDirectory() as folder, patch.object(store, "RUNTIME", Path(folder)), \
+        with tempfile.TemporaryDirectory() as folder, isolated_pg_schema(), patch.object(store, "RUNTIME", Path(folder)), \
                 patch.object(jobs, "external_config", return_value={}), patch.dict(
                     os.environ, {"KAFKA_BOOTSTRAP": "", "ENABLE_EXTERNAL_SOURCES": "0"}):
             first = jobs.collect(run_id="first")
@@ -265,7 +272,7 @@ class FixtureIntegrationTest(unittest.TestCase):
                              {"byte_harbor": 2, "klava_shop": 8, "mouse_store": 8, "phone": 8, "technomarket": 11})
             jobs.collect(run_id="first")
             with store.connection() as db:
-                self.assertEqual(db.execute("SELECT COUNT(*) FROM history").fetchone()[0], 37)
+                self.assertEqual(db.execute("SELECT COUNT(*) AS cnt FROM history").fetchone()["cnt"], 37)
                 self.assertEqual(Counter(row["result"] for row in store.coverage(db)),
                                  {"matched": 14, "not_observed": 56})
             jobs.collect(sku=3, run_id="next")
@@ -280,6 +287,27 @@ class FixtureIntegrationTest(unittest.TestCase):
             self.assertIsNone(acer["current"][0]["in_stock"])
             data = dispatch("GET", "/api/coverage.csv")[2].decode("utf-8-sig")
             self.assertEqual(len(data.splitlines()), 71)
+            summary = dispatch("GET", "/api/summary")[2]
+            self.assertEqual(len(summary), 14)
+            full_csv = dispatch("GET", "/api/matching-matrix.csv")[2].decode("utf-8-sig")
+            self.assertGreaterEqual(len(full_csv.splitlines()), 15)
+
+    def test_color_synonym_matching_normalized_specs_and_pro_exclusion(self):
+        genius = normalize({
+            "source": "holodilnik", "external_id": "812851",
+            "name": "Мышь беспроводная Genius NX-9000BT V2-LI Iron Gray",
+            "brand": "Genius", "category": "mice", "price": "1805", "currency": "RUB",
+            "attributes": {"color": "графит"}, "url": "https://www.holodilnik.ru/item",
+            "method": "css", "segment": "b2c_ru",
+            "observed_at": "2026-12-01T15:00:00+03:00", "run_id": "norm-test",
+        })
+        self.assertEqual((genius["sku"], genius["status"]), (10, "auto"))
+        self.assertEqual(genius["observed_at"], "2026-12-01T12:00:00.000+00:00")
+        self.assertEqual(genius["normalized_specs"]["color"], "графит")
+
+        camon_pro = {"name": "Смартфон TECNO Camon 50 Pro 12/256Gb чёрный", "brand": "TECNO",
+                     "category": "phones", "attributes": {}}
+        self.assertEqual(match_offer(camon_pro)[:2], (None, "unmatched"))
 
 
 if __name__ == "__main__":

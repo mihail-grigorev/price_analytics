@@ -12,8 +12,8 @@ from .domain import BY_SKU, CATALOG, amount, digest
 from .network import discovery_items, external_config
 from .sources import FIXTURES, TELEGRAM, WEB
 from .store import (
-    connection, coverage, decide, latest_and_history, own_price, product_source_coverage, review_queue,
-    save_own_price,
+    catalog_summary, connection, coverage, decide, full_coverage, latest_and_history, own_price,
+    product_source_coverage, review_queue, save_own_price,
 )
 
 STATIC = Path(__file__).with_name("ui")
@@ -60,10 +60,10 @@ def dispatch(method, path, query="", body=None):
             return 200, "", {"status": "ok"}
         if method == "GET" and path.startswith("/api/run/"):
             run_id = path.rsplit("/", 1)[-1]
-            row = db.execute("SELECT status, sources FROM runs WHERE id=?", (run_id,)).fetchone()
+            row = db.execute("SELECT status, sources FROM runs WHERE id=%s", (run_id,)).fetchone()
             if row is None:
                 return 200, "", {"status": "queued", "completed": 0}
-            completed = db.execute("SELECT count(*) FROM source_runs WHERE run_id=?", (run_id,)).fetchone()[0]
+            completed = db.execute("SELECT count(*) AS cnt FROM source_runs WHERE run_id=%s", (run_id,)).fetchone()["cnt"]
             return 200, "", {"status": row["status"], "completed": completed, "total": len(json.loads(row["sources"]))}
         if method == "POST" and path.startswith("/api/own-price/"):
             sku = int(path.rsplit("/", 1)[-1])
@@ -87,19 +87,35 @@ def dispatch(method, path, query="", body=None):
                              "sources": product_source_coverage(db, sku, current, known_sources)}
         if method == "GET" and path == "/api/audit":
             return 200, "", {
-                "pending_delivery": db.execute("SELECT COUNT(*) FROM outbox WHERE delivered_at IS NULL").fetchone()[0],
-                "runs": [dict(row) for row in db.execute("SELECT * FROM runs ORDER BY started_at DESC LIMIT 20")],
+                "pending_delivery": db.execute("SELECT COUNT(*) AS cnt FROM outbox WHERE delivered_at IS NULL").fetchone()["cnt"],
+                "runs": [dict(row) for row in db.execute(
+                    "SELECT id, started_at, finished_at, status, requested_sku, sources FROM runs ORDER BY started_at DESC LIMIT 20"
+                )],
                 "sources": [dict(row) for row in db.execute("""
-                    SELECT s.*, r.started_at FROM source_runs s JOIN runs r ON r.id=s.run_id
-                    ORDER BY r.started_at DESC LIMIT 60""")],
-                "errors": [dict(row) for row in db.execute("SELECT * FROM errors ORDER BY observed_at DESC LIMIT 60")],
+                    SELECT s.run_id, s.source, s.status, s.offers, s.errors, r.started_at
+                    FROM source_runs s JOIN runs r ON r.id=s.run_id
+                    ORDER BY r.started_at DESC, s.seq DESC LIMIT 60""")],
+                "errors": [dict(row) for row in db.execute(
+                    "SELECT id, run_id, source, code, detail, url, observed_at FROM errors ORDER BY observed_at DESC, seq DESC LIMIT 60"
+                )],
             }
         if method == "GET" and path == "/api/review":
             return 200, "", review_queue(db)
+        if method == "GET" and path == "/api/summary":
+            return 200, "", catalog_summary(db)
         if method == "GET" and path == "/api/coverage.csv":
             records = coverage(db)
             buffer = io.StringIO()
             writer = csv.DictWriter(buffer, fieldnames=records[0].keys())
+            writer.writeheader()
+            writer.writerows(records)
+            return 200, "text/csv; charset=utf-8", buffer.getvalue().encode("utf-8-sig")
+        if method == "GET" and path == "/api/matching-matrix.csv":
+            records = full_coverage(db)
+            buffer = io.StringIO()
+            fields = ["sku", "product", "category", "source", "segment", "status", "method",
+                      "confidence", "external_id", "offer", "price_rub", "in_stock", "url"]
+            writer = csv.DictWriter(buffer, fieldnames=fields)
             writer.writeheader()
             writer.writerows(records)
             return 200, "text/csv; charset=utf-8", buffer.getvalue().encode("utf-8-sig")

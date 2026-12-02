@@ -1,7 +1,6 @@
 """Run isolates each source and exposes a stable replay ID."""
 import json
 import os
-import sqlite3
 from concurrent.futures import ThreadPoolExecutor
 from threading import Lock
 from datetime import datetime, timezone
@@ -36,8 +35,11 @@ def publish(producer, topic, key, record):
 
 def enqueue(db, producer, topic, key, record):
     if producer is not None:
-        db.execute("INSERT OR IGNORE INTO outbox VALUES (?, ?, ?, ?, NULL)",
-                   (topic, key, dumps(record), now()))
+        db.execute(
+            """INSERT INTO outbox (topic, event_key, document, queued_at, delivered_at)
+               VALUES (%s, %s, %s, %s, NULL) ON CONFLICT (topic, event_key) DO NOTHING""",
+            (topic, key, dumps(record), now()),
+        )
 
 
 def flush_outbox(producer=None):
@@ -47,16 +49,21 @@ def flush_outbox(producer=None):
         return "disabled"
     with OUTBOX_LOCK:
         with connection() as db:
-            rows = db.execute("""SELECT * FROM outbox WHERE delivered_at IS NULL
-                ORDER BY queued_at, rowid LIMIT 1000""").fetchall()
+            rows = db.execute(
+                """SELECT topic, event_key, document, queued_at, delivered_at
+                   FROM outbox WHERE delivered_at IS NULL
+                   ORDER BY queued_at, seq LIMIT 1000"""
+            ).fetchall()
         for row in rows:
             try:
                 publish(producer, row["topic"], row["event_key"], json.loads(row["document"]))
             except RuntimeError:
                 return "pending"
             with connection() as db:
-                db.execute("UPDATE outbox SET delivered_at=? WHERE topic=? AND event_key=?",
-                           (now(), row["topic"], row["event_key"]))
+                db.execute(
+                    "UPDATE outbox SET delivered_at=%s WHERE topic=%s AND event_key=%s",
+                    (now(), row["topic"], row["event_key"]),
+                )
         return "pending" if len(rows) == 1000 else "delivered"
 
 
@@ -82,11 +89,17 @@ def collect(sources=None, sku=None, run_id=None, scheduled=False):
     producer = kafka_publisher()
     old = None
     with connection() as db:
-        try:
-            db.execute("INSERT INTO runs VALUES(?, ?, NULL, 'running', ?, ?)",
-                       (run_id, now(), sku, dumps(selections)))
-        except sqlite3.IntegrityError:
-            old = dict(db.execute("SELECT * FROM runs WHERE id=?", (run_id,)).fetchone())
+        inserted = db.execute(
+            """INSERT INTO runs (id, started_at, finished_at, status, requested_sku, sources)
+               VALUES (%s, %s, NULL, 'running', %s, %s)
+               ON CONFLICT (id) DO NOTHING RETURNING id""",
+            (run_id, now(), sku, dumps(selections)),
+        ).fetchone()
+        if inserted is None:
+            old = dict(db.execute(
+                "SELECT id, started_at, finished_at, status, requested_sku, sources FROM runs WHERE id=%s",
+                (run_id,),
+            ).fetchone())
             if old["requested_sku"] != sku or old["sources"] != dumps(selections):
                 raise ValueError("Run ID already used with different parameters")
     if old is not None:
@@ -106,13 +119,16 @@ def collect(sources=None, sku=None, run_id=None, scheduled=False):
         usable = sum(row["offers"] for row in records)
         status = "ok" if not failures and okay else "partial" if usable or okay else "failed"
         result = dict(id=run_id, finished_at=now(), status=status, requested_sku=sku, sources=records)
-        db.execute("UPDATE runs SET finished_at=?, status=? WHERE id=?", (result["finished_at"], status, run_id))
+        db.execute("UPDATE runs SET finished_at=%s, status=%s WHERE id=%s", (result["finished_at"], status, run_id))
     return result | {"delivery": flush_outbox(producer)}
 
 
 def source_results(run_id):
     with connection() as db:
-        return db.execute("SELECT * FROM source_runs WHERE run_id=? ORDER BY rowid", (run_id,)).fetchall()
+        return db.execute(
+            "SELECT run_id, source, status, offers, errors FROM source_runs WHERE run_id=%s ORDER BY seq",
+            (run_id,),
+        ).fetchall()
 
 
 def run_source(run_id, source, sku, config, producer, scheduled):
@@ -125,7 +141,7 @@ def run_source(run_id, source, sku, config, producer, scheduled):
     applicable = not (sku and segment_name and BY_SKU[sku]["category"] != segment_name)
     with connection() as db:
         previous = db.execute("""SELECT r.finished_at FROM source_runs s JOIN runs r ON r.id=s.run_id
-                WHERE s.source=? AND s.status IN ('ok','partial') AND r.requested_sku IS NULL
+                WHERE s.source=%s AND s.status IN ('ok','partial') AND r.requested_sku IS NULL
                     AND r.finished_at IS NOT NULL
                 ORDER BY r.finished_at DESC LIMIT 1""", (source,)).fetchone()
     if scheduled and source in WEB and previous:
@@ -199,10 +215,18 @@ def run_source(run_id, source, sku, config, producer, scheduled):
         "ok" if candidate_found else "no_offer" if checked or source in FIXTURES else "no_candidate"
     )
     with connection() as db:
-        db.executemany("""INSERT OR IGNORE INTO errors VALUES
-            (:error_id, :run_id, :source, :code, :detail, :url, :observed_at)""", errors)
-        db.execute("INSERT INTO source_runs VALUES (?, ?, ?, ?, ?)",
-                   (run_id, source, status, offers, len(errors)))
+        if errors:
+            with db.cursor() as cur:
+                cur.executemany(
+                    """INSERT INTO errors (id, run_id, source, code, detail, url, observed_at)
+                       VALUES (%(error_id)s, %(run_id)s, %(source)s, %(code)s, %(detail)s, %(url)s, %(observed_at)s)
+                       ON CONFLICT (id) DO NOTHING""",
+                    errors,
+                )
+        db.execute(
+            "INSERT INTO source_runs (run_id, source, status, offers, errors) VALUES (%s, %s, %s, %s, %s)",
+            (run_id, source, status, offers, len(errors)),
+        )
         for error in errors:
             enqueue(db, producer, "prices.dlq", error["error_id"], error)
         audit = {"run_id": run_id, "source": source, "status": status, "offers": offers,
