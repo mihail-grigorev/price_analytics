@@ -25,9 +25,10 @@
 
 ## Быстрый запуск (Docker Compose — рекомендуемый способ)
 
-Требуются **Docker Desktop / Docker Engine** и свободные локальные порты `18080`, `18088`, `18123`, `18432`. Все команды выполняются из папки `price_analytics/`:
+Требуются **Docker Desktop / Docker Engine** и свободные локальные порты `18080`, `18088`, `18123`, `18432`. Для чистого запуска клонируйте репозиторий. Если он уже скачан, выполните команды из его корня.
 
 ```powershell
+git clone https://github.com/mihail-grigorev/price_analytics.git
 cd price_analytics
 docker compose up -d --build
 ```
@@ -50,7 +51,17 @@ docker compose ps -a
 
 ### Первый запуск сбора данных в Docker
 
-Если в хранилище ещё нет наблюдений (или нужно обновить срез по всем источникам):
+Пять учебных HTML-витрин находятся в архиве организаторов. После запуска Compose скопируйте выданный архив в смонтированный каталог `runtime/` и один раз импортируйте страницы. Замените путь к архиву на свой.
+
+```powershell
+Copy-Item -LiteralPath 'C:/path/to/case_archive.zip' -Destination './runtime/case.zip'
+docker compose exec api python -m barni_monitor import-case /runtime/case.zip
+docker compose exec api ls /runtime/fixtures
+```
+
+Команда должна показать `byte_harbor.html`, `klava_shop.html`, `mouse_store.html`, `phone.html` и `technomarket.html`. Если они уже есть, переходите к сбору.
+
+Соберите начальный срез. Для каждого нового сбора задайте новый идентификатор или опустите `--run-id`.
 
 ```powershell
 # Собрать данные по всем настроенным площадкам
@@ -86,15 +97,15 @@ docker compose down
 
 ## Локальный запуск без Docker-контейнера `api` (из `.venv`)
 
-Нужны Python 3.11+ и запущенный PostgreSQL (можно поднять только базу из Compose: `docker compose up -d postgres`).
+Нужны Python 3.12+ и запущенный PostgreSQL (можно поднять только базу из Compose: `docker compose up -d postgres`).
 
 ```powershell
-# 1. Активируйте виртуальное окружение (из корня репозитория)
+# 1. Создайте и активируйте окружение из корня репозитория
+python -m venv .venv
 .\.venv\Scripts\Activate.ps1
-cd price_analytics
 
-# 2. При необходимости установите зависимости
-pip install -r requirements.txt
+# 2. Установите зависимости
+python -m pip install -r requirements.txt
 
 # 3. Задайте строку подключения (по умолчанию используется postgresql://barni:barni-demo@127.0.0.1:18432/barni)
 $env:DATABASE_URL = "postgresql://barni:barni-demo@127.0.0.1:18432/barni"
@@ -142,8 +153,7 @@ uvicorn barni_monitor.fastapi_app:app --host 127.0.0.1 --port 8080
 Для запуска автотестов нужен доступный PostgreSQL (например, `docker compose up -d postgres`). Каждый тест автоматически создаёт изолированную временную схему `test_<uuid>` и удаляет её после завершения:
 
 ```powershell
-cd price_analytics
-..\.venv\Scripts\python.exe -m unittest discover -s tests -v
+.\.venv\Scripts\python.exe -m unittest discover -s tests -v
 ```
 
 ---
@@ -167,4 +177,6 @@ cd price_analytics
 ## Использованные материалы и ограничения
 - Исходные материалы кейса: `Кейс1_Анализ_цен_конкурентов.docx`, `Книга кейса_МерлионТех.xlsx` (14 эталонов из листа «Товарный набор») и 5 HTML-витрин кейса.
 - Внешние площадки с жёсткой антибот-защитой (`robots.txt`, HTTP 403/429, капча) не обходятся: отказ фиксируется в таблице `errors` и в статусах источников без остановки остальных площадок.
-- Код, тесты и документация подготовлены с использованием инструментов ИИ.
+- Публичные карточки магазинов и посты Telegram используются как источники рыночных наблюдений. Адреса карточек хранятся в [public_catalog.json](barni_monitor/public_catalog.json), а ссылка на конкретное наблюдение сохраняется в поле `url`.
+- Сторонние библиотеки и их версии перечислены в [requirements.txt](requirements.txt). Образы инфраструктуры зафиксированы в [compose.yaml](compose.yaml), версии Spark и Superset — в [Dockerfile](Dockerfile) и [bi/Dockerfile](bi/Dockerfile).
+- При подготовке кода, тестов и документации команда использовала OpenAI Codex.
