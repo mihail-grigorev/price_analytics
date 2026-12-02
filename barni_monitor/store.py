@@ -475,6 +475,38 @@ def review_queue(db):
     return [json.loads(row["document"]) for row in rows]
 
 
+def review_history(db):
+    """Return previously moderated review decisions with their latest offer metadata."""
+    rows = db.execute(
+        """
+        SELECT r.source, r.external_id, r.sku AS reviewed_sku, r.decision, r.reviewed_at, h.document
+        FROM review r
+        LEFT JOIN LATERAL (
+            SELECT document FROM history
+            WHERE source=r.source AND external_id=r.external_id
+            ORDER BY observed_at DESC, event_id DESC LIMIT 1
+        ) h ON true
+        ORDER BY r.reviewed_at DESC
+        """
+    )
+    items = []
+    for row in rows:
+        doc = json.loads(row["document"]) if row["document"] else {}
+        items.append({
+            "source": row["source"],
+            "external_id": row["external_id"],
+            "sku": row["reviewed_sku"] if row["reviewed_sku"] is not None else doc.get("sku"),
+            "candidate_sku": doc.get("sku"),
+            "name": doc.get("name") or row["external_id"],
+            "url": doc.get("url"),
+            "match_method": doc.get("match_method"),
+            "confidence": doc.get("confidence"),
+            "decision": row["decision"],
+            "reviewed_at": row["reviewed_at"],
+        })
+    return items
+
+
 def decide(db, source, identity, sku, decision):
     offer = db.execute(
         """SELECT status, sku, document FROM history
@@ -483,6 +515,9 @@ def decide(db, source, identity, sku, decision):
     ).fetchone()
     if not offer or offer["status"] != "needs_review":
         raise ValueError("This offer is not in the review queue")
+    if decision == "reset":
+        db.execute("DELETE FROM review WHERE source=%s AND external_id=%s", (source, identity))
+        return json.loads(offer["document"])
     if decision not in {"accepted", "rejected"} or (decision == "accepted" and sku != offer["sku"]):
         raise ValueError("Invalid review decision or candidate SKU")
     db.execute(

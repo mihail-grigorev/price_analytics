@@ -191,6 +191,12 @@ class DomainTest(unittest.TestCase):
             product = dispatch("GET", "/api/product/13")[2]
             self.assertEqual(len(product["current"]), 1)
             self.assertEqual(product["current"][0]["status"], "accepted")
+            self.assertEqual(len(dispatch("GET", "/api/review/history")[2]), 1)
+            self.assertEqual(dispatch("POST", "/api/review", body={
+                "source": "klava_shop", "external_id": "k-rev", "sku": 13, "decision": "reset",
+            })[0], 200)
+            self.assertEqual(len(dispatch("GET", "/api/review")[2]), 1)
+            self.assertEqual(dispatch("GET", "/api/review/history")[2], [])
 
     def test_jsonld_and_unknown_stock(self):
         parser = StructuredHTML()

@@ -63,7 +63,14 @@ WHERE status IN ('auto', 'accepted') AND sku IS NOT NULL
 GROUP BY sku, source, external_id;
 
 CREATE OR REPLACE VIEW barni.bi_current AS
-SELECT sku, source, external_id, JSONExtractString(record, 'name') AS name,
+SELECT sku,
+       transform(source,
+         ['byte_harbor','klava_shop','mouse_store','phone','technomarket','citilink','onlinetrade','regard','nix','biggeek','restore','dns','mvideo','eldorado','yandex_market','ozon','wildberries','aliexpress','alibaba','1688','lifebook','market777','softmagazin','infotech','kotofoto','holodilnik','tecnostore','beeline','coxo','enter_office','telegram_pepperru','telegram_skidkimt','telegram_Inter_sh0p','telegram_pcdatshop','telegram_NoteMarket_ru','telegram_TexnoPrice'],
+         ['Byte Harbor','Taktil Lab','Input Lab','HyperPocket','Technomarket','Ситилинк','ОнлайнТрейд','Регард','НИКС','BigGeek','re:Store','DNS','М.Видео','Эльдорадо','Яндекс Маркет','Ozon','Wildberries','AliExpress','Alibaba','1688','Лайфбук/Шоп','Market777','СофтМагазин','Инфотех','КотоФото','Холодильник.ру','TecnoStore','Билайн','COXO','Enter-Office','@pepperru','@skidkimt','@Inter_sh0p','@pcdatshop','@NoteMarket_ru','@TexnoPrice'],
+         source
+       ) AS source,
+       source AS source_id,
+       external_id, JSONExtractString(record, 'name') AS name,
        JSONExtractString(record, 'segment') AS segment, JSONExtractString(record, 'currency') AS currency,
        JSONExtractInt(record, 'price_minor') / 100 AS price,
        JSONExtract(record, 'old_price_minor', 'Nullable(Int64)') / 100 AS old_price,
@@ -80,7 +87,19 @@ FROM (
 );
 
 CREATE OR REPLACE VIEW barni.bi_history AS
-SELECT assumeNotNull(sku) AS sku, source, external_id, concat(source, ' / ', external_id) AS offer,
+SELECT assumeNotNull(sku) AS sku,
+       transform(CAST(source, 'String'),
+         ['byte_harbor','klava_shop','mouse_store','phone','technomarket','citilink','onlinetrade','regard','nix','biggeek','restore','dns','mvideo','eldorado','yandex_market','ozon','wildberries','aliexpress','alibaba','1688','lifebook','market777','softmagazin','infotech','kotofoto','holodilnik','tecnostore','beeline','coxo','enter_office','telegram_pepperru','telegram_skidkimt','telegram_Inter_sh0p','telegram_pcdatshop','telegram_NoteMarket_ru','telegram_TexnoPrice'],
+         ['Byte Harbor','Taktil Lab','Input Lab','HyperPocket','Technomarket','Ситилинк','ОнлайнТрейд','Регард','НИКС','BigGeek','re:Store','DNS','М.Видео','Эльдорадо','Яндекс Маркет','Ozon','Wildberries','AliExpress','Alibaba','1688','Лайфбук/Шоп','Market777','СофтМагазин','Инфотех','КотоФото','Холодильник.ру','TecnoStore','Билайн','COXO','Enter-Office','@pepperru','@skidkimt','@Inter_sh0p','@pcdatshop','@NoteMarket_ru','@TexnoPrice'],
+         CAST(source, 'String')
+       ) AS source,
+       source AS source_id,
+       external_id,
+       concat(transform(CAST(source, 'String'),
+         ['byte_harbor','klava_shop','mouse_store','phone','technomarket','citilink','onlinetrade','regard','nix','biggeek','restore','dns','mvideo','eldorado','yandex_market','ozon','wildberries','aliexpress','alibaba','1688','lifebook','market777','softmagazin','infotech','kotofoto','holodilnik','tecnostore','beeline','coxo','enter_office','telegram_pepperru','telegram_skidkimt','telegram_Inter_sh0p','telegram_pcdatshop','telegram_NoteMarket_ru','telegram_TexnoPrice'],
+         ['Byte Harbor','Taktil Lab','Input Lab','HyperPocket','Technomarket','Ситилинк','ОнлайнТрейд','Регард','НИКС','BigGeek','re:Store','DNS','М.Видео','Эльдорадо','Яндекс Маркет','Ozon','Wildberries','AliExpress','Alibaba','1688','Лайфбук/Шоп','Market777','СофтМагазин','Инфотех','КотоФото','Холодильник.ру','TecnoStore','Билайн','COXO','Enter-Office','@pepperru','@skidkimt','@Inter_sh0p','@pcdatshop','@NoteMarket_ru','@TexnoPrice'],
+         CAST(source, 'String')
+       ), ' / ', external_id) AS offer,
        name, segment, currency, price_minor / 100 AS price, old_price_minor / 100 AS old_price,
        rub_minor / 100 AS price_rub, discount_pct, in_stock, promo,
        JSONExtractString(document, 'description') AS description,

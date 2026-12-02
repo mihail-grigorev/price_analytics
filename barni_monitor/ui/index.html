@@ -51,7 +51,7 @@
       </div>
 
       <div class="product-hero">
-        <p class="product-name" id="product-name"></p>
+        <p class="product-name" id="product-name">Загрузка данных каталога…</p>
         <div class="spec-pills" id="normalized-specs"></div>
         <div class="freshness-row">
           <p class="market-freshness" id="market-freshness"></p>
@@ -120,16 +120,22 @@
       </section>
 
       <section class="panel">
-        <div class="panel-head">
-          <div><h2>Характеристики и история изменений</h2><p class="panel-sub">Нормализованные и исходные атрибуты из карточек</p></div>
-          <span id="specs-count" class="chart-unit"></span>
-        </div>
-        <div id="specs-history"></div>
+        <details id="specs-details" class="collapsible">
+          <summary>
+            <span>Характеристики и история изменений</span>
+            <span id="specs-count" class="pill-count"></span>
+          </summary>
+          <p class="panel-sub specs-sub">Нормализованные и исходные атрибуты из карточек</p>
+          <div id="specs-history"></div>
+        </details>
       </section>
 
       <section class="panel">
-        <details id="source-details">
-          <summary>Статус проверки источников <span id="source-count"></span></summary>
+        <details id="source-details" class="collapsible">
+          <summary>
+            <span>Статус проверки источников</span>
+            <span id="source-count" class="pill-count"></span>
+          </summary>
           <div id="source-coverage"></div>
         </details>
       </section>

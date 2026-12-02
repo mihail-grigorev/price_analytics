@@ -13,7 +13,7 @@ from .network import discovery_items, external_config
 from .sources import FIXTURES, TELEGRAM, WEB
 from .store import (
     catalog_summary, connection, coverage, decide, full_coverage, latest_and_history, own_price,
-    product_source_coverage, review_queue, save_own_price, sync_clickhouse,
+    product_source_coverage, review_history, review_queue, save_own_price, sync_clickhouse,
 )
 
 STATIC = Path(__file__).with_name("ui")
@@ -101,6 +101,8 @@ def dispatch(method, path, query="", body=None):
             }
         if method == "GET" and path == "/api/review":
             return 200, "", review_queue(db)
+        if method == "GET" and path == "/api/review/history":
+            return 200, "", review_history(db)
         if method == "GET" and path == "/api/summary":
             return 200, "", catalog_summary(db)
         if method == "GET" and path == "/api/coverage.csv":

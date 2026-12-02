@@ -236,10 +236,10 @@ function stockBadge(row) {
     row.in_stock === true ? "badge badge-ok" : row.in_stock === false ? "badge badge-bad" : "badge badge-muted");
 }
 
-function offerSource(row, isBest) {
+function offerSource(row, isBest, bestLabel = "Лучшая цена") {
   const box = element("div");
   box.append(sourceLink(storeName(row.source), row.url));
-  if (isBest) box.append(element("span", "Лучшая цена", "badge badge-best"));
+  if (isBest) box.append(element("span", bestLabel, "badge badge-best"));
   if (row.attributes?.sim_variant) box.append(element("div", row.attributes.sim_variant, "bar-meta"));
   return box;
 }
@@ -403,8 +403,10 @@ function renderMarket() {
      (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
   $("offers").replaceChildren(...offers.map(row => {
     const isBest = bestOffer && row.source === bestOffer.source && row.external_id === bestOffer.external_id;
+    const minAll = offers.some(item => item.rub_minor != null && item.rub_minor < (lowest ?? Infinity));
+    const bestBadge = minAll ? "Мин. в рознице" : "Лучшая цена";
     return tableRow([
-      offerSource(row, isBest), segmentNames[row.segment] || row.segment,
+      offerSource(row, isBest, bestBadge), segmentNames[row.segment] || row.segment,
       money(row.price_minor, row.currency), money(row.old_price_minor, row.currency),
       row.discount_pct == null ? "—" : row.discount_pct.toLocaleString("ru") + "%",
       comparePrice(row.rub_minor, own),
@@ -452,13 +454,13 @@ function renderChart(points) {
   for (let tick = 0; tick <= 4; tick++) {
     const price = min + tick * (max - min) / 4;
     const pos = y(price);
-    svg.append(svgNode("line", {x1: left, x2: width - right, y1: pos, y2: pos, stroke: "#e2e8f4", "stroke-dasharray": tick ? "4 3" : "none"}),
-               svgNode("text", {x: left - 10, y: pos + 4, "text-anchor": "end", fill: "#55647f", "font-size": 12}, money(Math.round(price / 100) * 100)));
+    svg.append(svgNode("line", {x1: left, x2: width - right, y1: pos, y2: pos, stroke: "#e2e6ee", "stroke-dasharray": tick ? "4 3" : "none"}),
+               svgNode("text", {x: left - 10, y: pos + 4, "text-anchor": "end", fill: "#334155", "font-size": 12, "font-weight": 600}, money(Math.round(price / 100) * 100)));
   }
   for (const timestamp of new Set([minTime, maxTime])) {
     const label = new Intl.DateTimeFormat("ru", {dateStyle: "short", timeStyle: "short"}).format(timestamp);
     const anchor = minTime === maxTime ? "middle" : timestamp === minTime ? "start" : "end";
-    svg.append(svgNode("text", {x: x(timestamp), y: height - 12, "text-anchor": anchor, fill: "#55647f", "font-size": 12}, label));
+    svg.append(svgNode("text", {x: x(timestamp), y: height - 12, "text-anchor": anchor, fill: "#334155", "font-size": 12, "font-weight": 600}, label));
   }
   const groups = new Map();
   for (const point of points) {
@@ -561,38 +563,69 @@ async function audit() {
 }
 
 async function review() {
-  const data = await api("/api/review");
+  const [data, history] = await Promise.all([api("/api/review"), api("/api/review/history")]);
   await refreshReviewBadge();
   const section = $("review-content");
+  const skuLabel = sku => [...$("product").options].find(option => option.value === String(sku))?.textContent || sku;
+  const makeActions = (row, choices) => {
+    const actions = element("div", undefined, "action-group");
+    for (const [decision, label, cls] of choices) {
+      const button = element("button", label, cls);
+      button.type = "button";
+      button.addEventListener("click", async () => {
+        for (const control of actions.children) control.disabled = true;
+        try {
+          await api("/api/review", {
+            method: "POST", headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({source: row.source, external_id: row.external_id, sku: row.candidate_sku ?? row.sku, decision}),
+          });
+          await review();
+        } catch (error) {
+          updateStatus(error.message);
+          for (const control of actions.children) control.disabled = false;
+        }
+      });
+      actions.append(button);
+    }
+    return actions;
+  };
+  const blocks = [
+    element("h2", "Очередь проверки матчей"),
+    element("p", "Спорные сопоставления, ожидающие решения оператора.", "panel-sub"),
+  ];
   if (!data.length) {
-    section.replaceChildren(element("p", "Очередь проверки пуста.", "empty"));
-    return;
+    blocks.push(element("p", "Новых спорных карточек в очереди нет — все текущие совпадения рассмотрены.", "empty"));
+  } else {
+    blocks.push(table(["Источник", "Карточка", "Кандидат", "Причина", "Уверенность", "Решение"], data.map(row =>
+      tableRow([
+        sourceLink(storeName(row.source), row.url), row.name, skuLabel(row.sku),
+        row.match_method || "—", row.confidence,
+        makeActions(row, [["accepted", "Подтвердить", "btn-accept"], ["rejected", "Отклонить", "btn-reject"]]),
+      ])
+    )));
   }
-  section.replaceChildren(
-    element("h2", "Спорные сопоставления (ручная модерация)"),
-    element("p", "Подтвердите совпадение с эталоном или отклоните карточку, если модель/цвет отличаются.", "panel-sub"),
-    table(["Источник", "Карточка", "Кандидат", "Причина", "Уверенность", "Решение"], data.map(row => {
-      const actions = element("div", undefined, "action-group");
-      for (const [decision, label, cls] of [["accepted", "Подтвердить", "btn-accept"], ["rejected", "Отклонить", "btn-reject"]]) {
-        const button = element("button", label, cls);
-        button.type = "button";
-        button.addEventListener("click", async () => {
-          for (const control of actions.children) control.disabled = true;
-          try {
-            await api("/api/review", {method: "POST", headers: {"Content-Type": "application/json"},
-              body: JSON.stringify({source: row.source, external_id: row.external_id, sku: row.sku, decision})});
-            await review();
-          } catch (error) {
-            updateStatus(error.message);
-            for (const control of actions.children) control.disabled = false;
-          }
-        });
-        actions.append(button);
-      }
-      const label = [...$("product").options].find(option => option.value === String(row.sku))?.textContent;
-      return tableRow([sourceLink(storeName(row.source), row.url), row.name, label || row.sku, row.match_method || "—", row.confidence, actions]);
-    })),
+  blocks.push(
+    element("h2", "Принятые и отклонённые решения"),
+    element("p", "Ранее рассмотренные карточки — решение можно изменить или вернуть карточку обратно в очередь.", "panel-sub"),
   );
+  if (!history.length) {
+    blocks.push(element("p", "История модерации пока пуста.", "empty"));
+  } else {
+    blocks.push(table(["Источник", "Карточка", "Кандидат", "Статус", "Дата решения", "Изменить"], history.map(row => {
+      const badge = element("span", row.decision === "accepted" ? "Подтверждено" : "Отклонено",
+        row.decision === "accepted" ? "badge badge-ok" : "badge badge-bad");
+      const choices = [
+        ...(row.decision !== "accepted" ? [["accepted", "Подтвердить", "btn-accept"]] : []),
+        ...(row.decision !== "rejected" ? [["rejected", "Отклонить", "btn-reject"]] : []),
+        ["reset", "В очередь", ""],
+      ];
+      return tableRow([
+        sourceLink(storeName(row.source), row.url), row.name, skuLabel(row.candidate_sku ?? row.sku),
+        badge, localDate(row.reviewed_at), makeActions(row, choices),
+      ]);
+    })));
+  }
+  section.replaceChildren(...blocks);
 }
 
 function safe(callback) {
