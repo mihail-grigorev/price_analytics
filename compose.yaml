@@ -74,6 +74,8 @@ services:
     environment: &runtime
       BARNI_RUNTIME: /runtime
       DATABASE_URL: postgresql://barni:${POSTGRES_PASSWORD:-barni-demo}@postgres:5432/barni
+      CLICKHOUSE_URL: http://clickhouse:8123
+      CLICKHOUSE_PASSWORD: ${CLICKHOUSE_PASSWORD:-barni-demo}
       KAFKA_BOOTSTRAP: kafka:9092
       ENABLE_EXTERNAL_SOURCES: ${ENABLE_EXTERNAL_SOURCES:-1}
       BRAVE_SEARCH_API_KEY: ${BRAVE_SEARCH_API_KEY:-}
@@ -85,6 +87,7 @@ services:
       - ./runtime:/runtime
     depends_on:
       postgres: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
     ports:
       - "127.0.0.1:${API_PORT:-18080}:8080"
@@ -98,6 +101,7 @@ services:
       - spark-state:/state
     depends_on:
       postgres: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
   superset:
     build: {context: ./bi}
@@ -126,6 +130,7 @@ services:
       - ./runtime:/runtime
     depends_on:
       postgres: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
   bot:
     profiles: [telegram]
@@ -139,6 +144,7 @@ services:
       - ./runtime:/runtime
     depends_on:
       postgres: {condition: service_healthy}
+      clickhouse: {condition: service_healthy}
       kafka-init: {condition: service_completed_successfully}
 volumes:
   postgres-data:

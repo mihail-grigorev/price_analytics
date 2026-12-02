@@ -114,6 +114,15 @@ with create_app().app_context():
     ch = clickhouse_connect.get_client(
         host="clickhouse", port=8123, username="barni", password=os.environ["CLICKHOUSE_PASSWORD"], database="barni",
     )
+    ch.command("DROP VIEW IF EXISTS barni.update_current")
+    ch.command("""
+        CREATE MATERIALIZED VIEW barni.update_current TO barni.current_states AS
+        SELECT assumeNotNull(sku) AS sku, CAST(source, 'String') AS source, external_id,
+               argMaxState(document, (observed_at, event_id)) AS latest
+        FROM barni.price_history
+        WHERE status IN ('auto', 'accepted') AND sku IS NOT NULL
+        GROUP BY sku, source, external_id
+    """)
     ch.command("""
         CREATE OR REPLACE VIEW barni.bi_current AS
         SELECT sku, source, external_id, JSONExtractString(record, 'name') AS name,

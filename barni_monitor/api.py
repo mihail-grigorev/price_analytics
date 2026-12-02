@@ -13,7 +13,7 @@ from .network import discovery_items, external_config
 from .sources import FIXTURES, TELEGRAM, WEB
 from .store import (
     catalog_summary, connection, coverage, decide, full_coverage, latest_and_history, own_price,
-    product_source_coverage, review_queue, save_own_price,
+    product_source_coverage, review_queue, save_own_price, sync_clickhouse,
 )
 
 STATIC = Path(__file__).with_name("ui")
@@ -136,4 +136,9 @@ def dispatch(method, path, query="", body=None):
             return 404, "", {"error": "Маршрут не найден"}
     if review_flusher is not None:
         flush_outbox(review_flusher)
+    if method == "POST" and path == "/api/review" and os.getenv("CLICKHOUSE_URL"):
+        try:
+            sync_clickhouse()
+        except Exception:
+            pass
     return 200, "", {"status": "ok"}

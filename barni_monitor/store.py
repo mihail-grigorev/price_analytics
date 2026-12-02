@@ -5,6 +5,8 @@ import os
 from pathlib import Path
 import sqlite3
 from threading import Lock
+from urllib.parse import urlencode
+from urllib.request import Request, urlopen
 
 import psycopg
 from psycopg import sql
@@ -385,6 +387,76 @@ def catalog_summary(db):
             "best_in_stock": best["in_stock"] if best else None,
         })
     return summary
+
+
+def _clickhouse_exec(base_url, password, sql_text, body=b""):
+    url = f"{base_url.rstrip('/')}/?{urlencode({'query': sql_text})}"
+    req = Request(
+        url, data=body, method="POST",
+        headers={"X-ClickHouse-User": "barni", "X-ClickHouse-Key": password},
+    )
+    with urlopen(req, timeout=15) as resp:
+        return resp.read().decode("utf-8", errors="replace")
+
+
+def sync_clickhouse(dsn=None, schema=None, clickhouse_url=None, password=None):
+    """Synchronize ClickHouse bi tables/views with effective PostgreSQL history + review state."""
+    target_ch = clickhouse_url or os.getenv("CLICKHOUSE_URL") or "http://127.0.0.1:18123"
+    ch_pass = password if password is not None else os.getenv("CLICKHOUSE_PASSWORD", "barni-demo")
+    with connection(dsn, schema) as pg:
+        rows = pg.execute(
+            """
+            SELECT h.event_id, h.run_id, h.source, h.external_id, h.sku, h.observed_at,
+                   h.status, h.document, r.decision, r.sku AS reviewed_sku
+            FROM history h
+            LEFT JOIN review r USING (source, external_id)
+            ORDER BY h.observed_at, h.event_id
+            """
+        ).fetchall()
+    payload_lines = []
+    for row in rows:
+        doc = json.loads(row["document"])
+        if row["decision"] == "accepted":
+            doc.update(sku=row["reviewed_sku"], status="accepted", match_method="operator")
+        elif row["decision"] == "rejected":
+            doc.update(sku=None, status="rejected", match_method="operator")
+        ts = doc["observed_at"].replace("T", " ").replace("+00:00", "").rstrip("Z")
+        payload_lines.append(dumps({
+            "event_id": doc["event_id"],
+            "run_id": doc["run_id"],
+            "source": doc["source"],
+            "external_id": doc["external_id"],
+            "sku": doc["sku"],
+            "name": doc["name"],
+            "segment": doc["segment"],
+            "status": doc["status"],
+            "method": doc.get("match_method") or doc.get("method") or "",
+            "currency": doc["currency"],
+            "price_minor": doc["price_minor"],
+            "old_price_minor": doc.get("old_price_minor"),
+            "rub_minor": doc.get("rub_minor"),
+            "discount_pct": doc.get("discount_pct"),
+            "in_stock": doc.get("in_stock"),
+            "promo": doc.get("promo") or "",
+            "url": doc.get("url") or "",
+            "observed_at": ts,
+            "document": dumps(doc),
+        }))
+    _clickhouse_exec(target_ch, ch_pass, "DROP VIEW IF EXISTS barni.update_current")
+    _clickhouse_exec(target_ch, ch_pass, """
+        CREATE MATERIALIZED VIEW barni.update_current TO barni.current_states AS
+        SELECT assumeNotNull(sku) AS sku, CAST(source, 'String') AS source, external_id,
+               argMaxState(document, (observed_at, event_id)) AS latest
+        FROM barni.price_history
+        WHERE status IN ('auto', 'accepted') AND sku IS NOT NULL
+        GROUP BY sku, source, external_id
+    """)
+    _clickhouse_exec(target_ch, ch_pass, "TRUNCATE TABLE IF EXISTS barni.current_states")
+    _clickhouse_exec(target_ch, ch_pass, "TRUNCATE TABLE IF EXISTS barni.price_history")
+    if payload_lines:
+        body = ("\n".join(payload_lines) + "\n").encode("utf-8")
+        _clickhouse_exec(target_ch, ch_pass, "INSERT INTO barni.price_history FORMAT JSONEachRow", body)
+    return {"synced": len(payload_lines)}
 
 
 def review_queue(db):

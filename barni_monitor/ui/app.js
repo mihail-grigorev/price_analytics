@@ -261,23 +261,27 @@ function renderPriceBars(offers, own, demo) {
       "Пока нет сопоставимых цен российских магазинов в выбранном сегменте.", "empty"));
     return;
   }
-  const largest = Math.max(own ?? 0, ...rows.map(row => row.price_minor));
+  const largest = Math.max(own ?? 0, ...rows.map(row => row.rub_minor ?? row.price_minor));
   const chart = element("ol", undefined, "price-bars");
-  const visible = own == null ? rows : [{source: null, price_minor: own, in_stock: true}, ...rows];
+  const visible = own == null ? rows : [{source: null, price_minor: own, rub_minor: own, in_stock: true}, ...rows];
   for (const offer of visible) {
+    const valueMinor = offer.rub_minor ?? offer.price_minor;
     const item = element("li");
     const label = offer.source ? storeName(offer.source) : "Наша цена";
     const line = element("div", undefined, "bar-label");
-    line.append(element("span", label), element("strong", money(offer.price_minor)));
+    line.append(element("span", label), element("strong", money(valueMinor)));
     const track = element("div", undefined, "bar-track");
     const fill = element("div", undefined, "bar-fill " +
-      (offer.source == null ? "bar-own" : offer.in_stock === false ? "bar-unavailable" : "bar-shop"));
-    fill.style.width = Math.max(4, Math.round(100 * offer.price_minor / largest)) + "%";
+      (offer.source == null ? "bar-own" :
+       offer.in_stock === false ? "bar-unavailable" :
+       offer.segment === "case_fixture" ? "bar-fixture" : "bar-shop"));
+    fill.style.width = Math.max(4, Math.round(100 * valueMinor / largest)) + "%";
     track.append(fill);
     item.append(line, track);
     if (offer.source != null) {
       const meta = element("div", undefined, "bar-meta");
-      meta.append(element("span", offerStock(offer)), comparePrice(offer.price_minor, own));
+      const stockLabel = offer.segment === "case_fixture" && offer.in_stock == null ? "Учебная витрина" : offerStock(offer);
+      meta.append(element("span", stockLabel), comparePrice(valueMinor, own));
       item.append(meta);
     }
     chart.append(item);
@@ -369,6 +373,7 @@ function renderMarket() {
   const hasRetailRub = offers.some(row => isRetail(row) && row.currency === "RUB");
   const fixtureFallback = chosen === "all" && !hasRetailRub;
   const comparable = row => (isRetail(row) || chosen === "case_fixture" || (fixtureFallback && row.segment === "case_fixture")) && row.currency === "RUB";
+  const chartOffers = offers.filter(row => row.rub_minor != null);
   const inStockComparable = offers.filter(row => comparable(row) && (row.in_stock === true || row.segment === "case_fixture"));
   const prices = inStockComparable.map(row => row.price_minor);
   const lowest = prices.length ? Math.min(...prices) : null;
@@ -392,7 +397,7 @@ function renderMarket() {
   }));
 
   renderPromos(promos);
-  renderPriceBars(offers.filter(comparable), own, chosen === "case_fixture" || fixtureFallback);
+  renderPriceBars(chartOffers, own, chosen === "case_fixture" || fixtureFallback);
   const orderedSegments = ["b2c_ru", "reference", "crossborder_b2c", "telegram_promo", "telegram_price_list", "b2b_wholesale", "case_fixture"];
   offers.sort((a, b) => orderedSegments.indexOf(a.segment) - orderedSegments.indexOf(b.segment) ||
      (a.rub_minor ?? Infinity) - (b.rub_minor ?? Infinity));
@@ -402,7 +407,7 @@ function renderMarket() {
       offerSource(row, isBest), segmentNames[row.segment] || row.segment,
       money(row.price_minor, row.currency), money(row.old_price_minor, row.currency),
       row.discount_pct == null ? "—" : row.discount_pct.toLocaleString("ru") + "%",
-      comparePrice(comparable(row) ? row.price_minor : null, own),
+      comparePrice(row.rub_minor, own),
       stockBadge(row),
       row.promo || "—", localDate(row.observed_at),
     ], {2: "money"}, isBest ? "row-best" : "");

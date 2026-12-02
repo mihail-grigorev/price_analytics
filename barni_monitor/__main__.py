@@ -9,7 +9,7 @@ from .api import content_policy, dispatch
 from .collect import collect, flush_outbox
 from .domain import dumps
 from .sources import import_case
-from .store import migrate_sqlite
+from .store import migrate_sqlite, sync_clickhouse
 
 
 class Handler(BaseHTTPRequestHandler):
@@ -66,6 +66,7 @@ def main():
     actions.add_parser("flush")
     migrator = actions.add_parser("migrate-sqlite")
     migrator.add_argument("--path")
+    actions.add_parser("sync-clickhouse")
     server = actions.add_parser("serve")
     server.add_argument("--port", type=int, default=8080)
     server.add_argument("--interval-minutes", type=float, default=0)
@@ -82,6 +83,9 @@ def main():
         return int(status == "pending")
     elif args.action == "migrate-sqlite":
         print(dumps(migrate_sqlite(args.path)))
+        return 0
+    elif args.action == "sync-clickhouse":
+        print(dumps(sync_clickhouse()))
         return 0
     else:
         from threading import Event

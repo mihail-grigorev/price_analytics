@@ -10,7 +10,7 @@ from starlette.concurrency import run_in_threadpool
 
 from .api import content_policy, dispatch
 from .collect import collect, flush_outbox
-from .store import migrate_sqlite
+from .store import migrate_sqlite, sync_clickhouse
 
 log = logging.getLogger(__name__)
 
@@ -18,6 +18,11 @@ log = logging.getLogger(__name__)
 @asynccontextmanager
 async def lifespan(_):
     migrate_sqlite(only_if_empty=True)
+    if os.getenv("CLICKHOUSE_URL"):
+        try:
+            sync_clickhouse()
+        except Exception:
+            log.exception("Initial ClickHouse sync failed")
     scheduler = BackgroundScheduler(timezone="UTC")
     interval = float(os.getenv("COLLECT_INTERVAL_MINUTES", "720"))
     if interval > 0:
